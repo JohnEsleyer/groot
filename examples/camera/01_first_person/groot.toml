@@ -1,0 +1,17 @@
+[project]
+name = "camera_first_person"
+version = "0.1.0"
+
+[window]
+width = 1280
+height = 720
+title = "Groot Camera — 01 First Person Controller"
+vsync = true
+fps = 60
+
+[render]
+clear_color = [0.08, 0.10, 0.15, 1.0]
+
+[build]
+entry = "main.ube"
+target = "component"

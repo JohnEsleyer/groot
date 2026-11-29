@@ -1,0 +1,239 @@
+package main
+
+import "github.com/JohnEsleyer/groot/app" as app
+import "github.com/JohnEsleyer/groot/math" as math
+import "github.com/JohnEsleyer/groot/render3d" as render3d
+import "github.com/JohnEsleyer/groot/platform3d" as platform3d
+import "github.com/JohnEsleyer/groot/color" as color
+import "github.com/JohnEsleyer/groot/input" as input
+import "github.com/JohnEsleyer/groot/trace" as trace
+
+struct TrailParticle {
+    pos:   math::Vec3,
+    alpha: f32
+}
+
+fn clamp_f32(v: f32, min_val: f32, max_val: f32) -> f32 {
+    if v < min_val { return min_val }
+    if v > max_val { return max_val }
+    return v
+}
+
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    return a + (b - a) * t
+}
+
+fn lerp_vec3(a: math::Vec3, b: math::Vec3, t: f32) -> math::Vec3 {
+    return math::vec3(
+        lerp_f32(a.x, b.x, t),
+        lerp_f32(a.y, b.y, t),
+        lerp_f32(a.z, b.z, t)
+    )
+}
+
+fn main() {
+    let mut game = app::app_new(app::EngineConfig{
+        width: 1280,
+        height: 720,
+        title: "Groot Camera - 05 Elastic Spring Lag & Dynamic FOV"
+    })
+    game.start()
+
+    let cube_mesh = platform3d::load_cube_mesh()
+    let plane_mesh = platform3d::load_plane_mesh(240.0)
+
+    // Speeder hovercraft state
+    let mut speeder_pos = math::vec3(0.0, 1.2, 0.0)
+    let mut speeder_yaw: f32 = 0.0
+    let mut forward_speed: f32 = 0.0
+    let max_speed: f32 = 45.0
+    let turbo_speed: f32 = 80.0
+
+    // Spring camera state
+    let mut cam_pos = math::vec3(0.0, 5.0, 15.0)
+    let mut cam_target = math::vec3(0.0, 1.5, 0.0)
+    let mut current_fov: f32 = 0.785398 // 45 deg base
+
+    // Fixed-capacity ring buffer for thruster exhaust particles
+    let mut trail = []TrailParticle{}
+    let trail_cap: i32 = 60
+    let mut trail_head: i32 = 0
+
+    let mut time: f32 = 0.0
+
+    while game.is_running {
+        game.begin_frame()
+        if game.input.is_key_pressed(input::key_escape()) {
+            game.stop()
+        }
+
+        let dt = trace::dt()
+        time += dt
+
+        // 1. Vehicle Steering & Throttle
+        let is_turbo = game.input.is_key_down(input::key_space())
+        let top_speed = if is_turbo { turbo_speed } else { max_speed }
+        let accel_rate = if is_turbo { 65.0 } else { 38.0 }
+
+        if game.input.is_key_down(input::key_w()) {
+            forward_speed += accel_rate * dt
+        } else if game.input.is_key_down(input::key_s()) {
+            forward_speed -= 40.0 * dt
+        } else {
+            // Passive ground drag
+            forward_speed = lerp_f32(forward_speed, 0.0, 2.5 * dt)
+        }
+        forward_speed = clamp_f32(forward_speed, -15.0, top_speed)
+
+        // Turn steering
+        let turn_speed: f32 = 2.5
+        if game.input.is_key_down(input::key_a()) {
+            speeder_yaw -= turn_speed * dt
+        }
+        if game.input.is_key_down(input::key_d()) {
+            speeder_yaw += turn_speed * dt
+        }
+
+        // Integrate vehicle translation
+        let fwd_x = math::sin(speeder_yaw)
+        let fwd_z = 0.0 - math::cos(speeder_yaw)
+        let speeder_fwd = math::vec3(fwd_x, 0.0, fwd_z).normalized()
+
+        speeder_pos = speeder_pos.add(speeder_fwd.scale(forward_speed * dt))
+
+        // Hover bobbing effect
+        speeder_pos.y = 1.2 + math::sin(time * 8.0) * 0.15
+
+        // 2. Dual Spring Camera Follow Model
+        // Anchor point is placed behind the speeder based on speed
+        let boom_distance = 12.0 + (forward_speed / top_speed) * 6.0
+        let boom_height = 4.2 + (forward_speed / top_speed) * 1.5
+
+        let ideal_cam_pos = math::vec3(
+            speeder_pos.x - fwd_x * boom_distance,
+            speeder_pos.y + boom_height,
+            speeder_pos.z - fwd_z * boom_distance
+        )
+
+        // Target leads ahead into the vehicle's travel direction
+        let ideal_target = speeder_pos.add(speeder_fwd.scale(8.0)).add(math::vec3(0.0, 1.2, 0.0))
+
+        // Critically damped position and target springs
+        let spring_stiffness: f32 = 7.5
+        cam_pos = lerp_vec3(cam_pos, ideal_cam_pos, clamp_f32(spring_stiffness * dt, 0.0, 1.0))
+        cam_target = lerp_vec3(cam_target, ideal_target, clamp_f32(9.0 * dt, 0.0, 1.0))
+
+        // 3. Speed-Adaptive Dynamic FOV Expansion
+        // Widens FOV at high speeds, generating hyperspeed peripheral tunnel vision
+        let speed_ratio = clamp_f32(forward_speed / top_speed, 0.0, 1.0)
+        let target_fov = 0.785398 + speed_ratio * 0.471239 // 45 deg base -> 72 deg turbo
+        current_fov = lerp_f32(current_fov, target_fov, clamp_f32(6.0 * dt, 0.0, 1.0))
+
+        let cam = render3d::Camera3D{
+            position: math::vec3(cam_pos.x, cam_pos.y, cam_pos.z),
+            target:   math::vec3(cam_target.x, cam_target.y, cam_target.z),
+            up:       math::vec3(0.0, 1.0, 0.0),
+            fov_y:    current_fov,
+            aspect:   1280.0 / 720.0,
+            near:     0.1,
+            far:      500.0
+        }
+
+        // 4. Update Exhaust Trail (ring buffer, no shifting allocations)
+        if forward_speed > 5.0 {
+            let exhaust_pos = speeder_pos.sub(speeder_fwd.scale(1.2))
+            if trail.len < trail_cap {
+                trail.push(TrailParticle{ pos: math::vec3(exhaust_pos.x, exhaust_pos.y, exhaust_pos.z), alpha: 1.0 })
+            } else {
+                trail[trail_head].pos = math::vec3(exhaust_pos.x, exhaust_pos.y, exhaust_pos.z)
+                trail[trail_head].alpha = 1.0
+                trail_head += 1
+                if trail_head >= trail_cap {
+                    trail_head = 0
+                }
+            }
+        }
+
+        let mut t_idx = 0
+        while t_idx < trail.len {
+            trail[t_idx].alpha -= 1.8 * dt
+            t_idx += 1
+        }
+
+        arena {
+            platform3d::set_camera(cam.view_projection(), cam.position)
+            platform3d::set_directional_light(math::vec3(-0.3, -1.0, -0.4), color::white(), 1.0)
+
+            // Ground grid
+            let mut ground_inst = []math::Mat4{}
+            ground_inst.push(math::mat4_translate(0.0, 0.0, 0.0))
+            platform3d::draw_instances(plane_mesh, ground_inst)
+
+            let mut models = []math::Mat4{}
+            let mut tints = []color::Color{}
+
+            // 1. Speeder Chassis (Aerodynamic wedge design)
+            let rot_mat = math::quat_from_axis_angle(math::vec3(0.0, 1.0, 0.0), speeder_yaw).to_mat4()
+
+            // Main hull
+            let hull_m = math::mat4_mul(
+                math::mat4_translate(speeder_pos.x, speeder_pos.y, speeder_pos.z),
+                math::mat4_mul(rot_mat, math::mat4_scale(1.8, 0.5, 3.2))
+            )
+            models.push(hull_m)
+            tints.push(color::rgba(0.95, 0.2, 0.3, 1.0)) // Crimson hull
+
+            // Cockpit canopy
+            let cockpit_m = math::mat4_mul(
+                math::mat4_translate(speeder_pos.x, speeder_pos.y + 0.45, speeder_pos.z),
+                math::mat4_mul(rot_mat, math::mat4_scale(1.0, 0.45, 1.6))
+            )
+            models.push(cockpit_m)
+            tints.push(color::rgba(0.2, 0.85, 1.0, 1.0)) // Cyan canopy glass
+
+            // Left / Right thruster nacelles
+            let thruster_col = if is_turbo { color::rgba(1.0, 0.9, 0.2, 1.0) } else { color::rgba(0.3, 0.6, 0.9, 1.0) }
+            let thruster_l = math::mat4_mul(
+                math::mat4_translate(speeder_pos.x - fwd_z * 1.3, speeder_pos.y, speeder_pos.z + fwd_x * 1.3),
+                math::mat4_mul(rot_mat, math::mat4_scale(0.5, 0.5, 2.0))
+            )
+            let thruster_r = math::mat4_mul(
+                math::mat4_translate(speeder_pos.x + fwd_z * 1.3, speeder_pos.y, speeder_pos.z - fwd_x * 1.3),
+                math::mat4_mul(rot_mat, math::mat4_scale(0.5, 0.5, 2.0))
+            )
+            models.push(thruster_l)
+            tints.push(thruster_col)
+            models.push(thruster_r)
+            tints.push(thruster_col)
+
+            // 2. Slalom course gates
+            let mut g = -6
+            while g <= 6 {
+                let gx = (g as f32) * 16.0
+                let gz = if g % 2 == 0 { 20.0 } else { -20.0 }
+                let gate_m = math::mat4_mul(math::mat4_translate(gx, 3.0, gz), math::mat4_scale(1.5, 6.0, 1.5))
+                models.push(gate_m)
+                tints.push(color::rgba(0.9, 0.85, 0.2, 1.0)) // Bright yellow slalom gate
+                g += 2
+            }
+
+            // 3. Exhaust trail markers
+            let mut tr_i = 0
+            while tr_i < trail.len {
+                let tp = trail[tr_i]
+                if tp.alpha > 0.05 {
+                    let tm = math::mat4_mul(
+                        math::mat4_translate(tp.pos.x, tp.pos.y, tp.pos.z),
+                        math::mat4_scale(0.4 * tp.alpha, 0.4 * tp.alpha, 0.4 * tp.alpha)
+                    )
+                    models.push(tm)
+                    tints.push(color::rgba(1.0, 0.4, 0.1, tp.alpha))
+                }
+                tr_i += 1
+            }
+
+            platform3d::draw_instances_tinted(cube_mesh, models, tints)
+            platform3d::present(0.04, 0.04, 0.07)
+        }
+    }
+}

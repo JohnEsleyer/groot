@@ -1,0 +1,207 @@
+package main
+
+import "github.com/JohnEsleyer/groot/app" as app
+import "github.com/JohnEsleyer/groot/math" as math
+import "github.com/JohnEsleyer/groot/render3d" as render3d
+import "github.com/JohnEsleyer/groot/platform3d" as platform3d
+import "github.com/JohnEsleyer/groot/color" as color
+import "github.com/JohnEsleyer/groot/input" as input
+import "github.com/JohnEsleyer/groot/trace" as trace
+
+fn clamp_f32(v: f32, min_val: f32, max_val: f32) -> f32 {
+    if v < min_val { return min_val }
+    if v > max_val { return max_val }
+    return v
+}
+
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    return a + (b - a) * t
+}
+
+fn lerp_vec3(a: math::Vec3, b: math::Vec3, t: f32) -> math::Vec3 {
+    return math::vec3(
+        lerp_f32(a.x, b.x, t),
+        lerp_f32(a.y, b.y, t),
+        lerp_f32(a.z, b.z, t)
+    )
+}
+
+fn main() {
+    let mut game = app::app_new(app::EngineConfig{
+        width: 1280,
+        height: 720,
+        title: "Groot Camera - 04 Cinematic Multi-Target & Shake"
+    })
+    game.start()
+
+    let cube_mesh = platform3d::load_cube_mesh()
+    let plane_mesh = platform3d::load_plane_mesh(160.0)
+
+    let mut cam_pos = math::vec3(0.0, 12.0, 36.0)
+    let mut cam_target = math::vec3(0.0, 4.0, 0.0)
+
+    let mut current_target_idx: i32 = 0 // 0: Center Sculpture, 1: Flying Drone, 2: Panoramic View
+    let mut time: f32 = 0.0
+    let mut shake_trauma: f32 = 0.0
+
+    while game.is_running {
+        game.begin_frame()
+        if game.input.is_key_pressed(input::key_escape()) {
+            game.stop()
+        }
+
+        let dt = trace::dt()
+        time += dt
+
+        // 1. Target Selection (Keys 1, 2, 3)
+        if game.input.is_key_pressed(49) { // '1'
+            current_target_idx = 0
+        }
+        if game.input.is_key_pressed(50) { // '2'
+            current_target_idx = 1
+        }
+        if game.input.is_key_pressed(51) { // '3'
+            current_target_idx = 2
+        }
+
+        // Trigger Camera Shake on Space or K
+        if game.input.is_key_pressed(input::key_space()) || game.input.is_key_pressed(input::key_k()) {
+            shake_trauma = 1.0
+        }
+
+        // Decay trauma over time
+        shake_trauma = clamp_f32(shake_trauma - 1.4 * dt, 0.0, 1.0)
+
+        // 2. Compute World Targets
+        // Target 0: Central Floating Sculpture
+        let sculpture_pos = math::vec3(0.0, 4.5 + math::sin(time * 1.5) * 0.8, 0.0)
+
+        // Target 1: Agile Flying Drone on figure-8 orbit
+        let drone_x = math::sin(time * 1.2) * 24.0
+        let drone_z = math::sin(time * 2.4) * 12.0
+        let drone_y = 6.0 + math::cos(time * 1.6) * 2.5
+        let drone_pos = math::vec3(drone_x, drone_y, drone_z)
+
+        // Look-ahead vector based on drone's velocity
+        let drone_vx = math::cos(time * 1.2) * 24.0 * 1.2
+        let drone_vz = math::cos(time * 2.4) * 12.0 * 2.4
+        let drone_lookahead = drone_pos.add(math::vec3(drone_vx * 0.25, 0.0, drone_vz * 0.25))
+
+        // Target 2: Panoramic Amphitheater Center
+        let pano_pos = math::vec3(0.0, 2.0, -10.0)
+
+        // 3. Select Desired Camera Anchor and Focus
+        let mut desired_pos = math::vec3(0.0, 12.0, 36.0)
+        let mut desired_target = math::vec3(sculpture_pos.x, sculpture_pos.y, sculpture_pos.z)
+
+        if current_target_idx == 0 {
+            // Smooth circular orbit around central sculpture
+            let orbit_angle = time * 0.4
+            desired_pos = math::vec3(
+                math::sin(orbit_angle) * 28.0,
+                8.0 + math::sin(time * 0.6) * 3.0,
+                math::cos(orbit_angle) * 28.0
+            )
+            desired_target = math::vec3(sculpture_pos.x, sculpture_pos.y, sculpture_pos.z)
+        } else if current_target_idx == 1 {
+            // Trailing chase camera tracking the drone with lookahead
+            let chase_angle = time * 1.2 - 0.45
+            desired_pos = math::vec3(
+                math::sin(chase_angle) * 32.0,
+                14.0,
+                math::cos(chase_angle) * 22.0
+            )
+            desired_target = math::vec3(drone_lookahead.x, drone_lookahead.y, drone_lookahead.z)
+        } else {
+            // Wide sweeping cinematic crane panorama
+            let pano_angle = time * 0.2
+            desired_pos = math::vec3(
+                math::sin(pano_angle) * 58.0,
+                26.0 + math::sin(time * 0.3) * 6.0,
+                math::cos(pano_angle) * 58.0
+            )
+            desired_target = math::vec3(pano_pos.x, pano_pos.y, pano_pos.z)
+        }
+
+        // Smoothly interpolate camera position and target
+        let lerp_t = clamp_f32(5.5 * dt, 0.0, 1.0)
+        cam_pos = lerp_vec3(cam_pos, desired_pos, lerp_t)
+        cam_target = lerp_vec3(cam_target, desired_target, lerp_t)
+
+        // 4. Procedural Trauma Camera Shake Calculation
+        let shake_power = shake_trauma * shake_trauma // Quadratic trauma falloff
+        let shake_x = math::sin(time * 47.0) * 1.2 * shake_power
+        let shake_y = math::cos(time * 53.0) * 1.2 * shake_power
+        let shake_z = math::sin(time * 61.0) * 0.8 * shake_power
+
+        let final_cam_pos = cam_pos.add(math::vec3(shake_x, shake_y, shake_z))
+        let final_target = cam_target.add(math::vec3(shake_x * 0.5, shake_y * 0.5, shake_z * 0.5))
+
+        let cam = render3d::Camera3D{
+            position: math::vec3(final_cam_pos.x, final_cam_pos.y, final_cam_pos.z),
+            target:   math::vec3(final_target.x, final_target.y, final_target.z),
+            up:       math::vec3(0.0, 1.0, 0.0),
+            fov_y:    0.785398, // 45 degrees
+            aspect:   1280.0 / 720.0,
+            near:     0.1,
+            far:      500.0
+        }
+
+        arena {
+            platform3d::set_camera(cam.view_projection(), cam.position)
+            platform3d::set_directional_light(math::vec3(-0.4, -1.0, -0.3), color::white(), 1.0)
+
+            // Ground plane
+            let mut ground_inst = []math::Mat4{}
+            ground_inst.push(math::mat4_translate(0.0, 0.0, 0.0))
+            platform3d::draw_instances(plane_mesh, ground_inst)
+
+            let mut models = []math::Mat4{}
+            let mut tints = []color::Color{}
+
+            // 1. Central Kinetic Sculpture (Stack of twisting cubes)
+            let mut s_i = 0
+            while s_i < 5 {
+                let sy = 1.0 + (s_i as f32) * 1.4
+                let s_rot = math::quat_from_axis_angle(math::vec3(0.0, 1.0, 0.0), time * 1.5 + (s_i as f32) * 0.5).to_mat4()
+                let s_scl = math::mat4_scale(3.0 - (s_i as f32) * 0.4, 1.0, 3.0 - (s_i as f32) * 0.4)
+                let sm = math::mat4_mul(math::mat4_translate(0.0, sy, 0.0), math::mat4_mul(s_rot, s_scl))
+                models.push(sm)
+                tints.push(color::rgba(0.9, 0.4, 0.2, 1.0)) // Amber core
+                s_i += 1
+            }
+
+            // 2. Flying Drone (Cyan Probe)
+            let drone_rot = math::quat_from_axis_angle(math::vec3(0.0, 1.0, 0.0), time * 3.0).to_mat4()
+            let drone_m = math::mat4_mul(
+                math::mat4_translate(drone_pos.x, drone_pos.y, drone_pos.z),
+                math::mat4_mul(drone_rot, math::mat4_scale(1.8, 0.8, 1.8))
+            )
+            models.push(drone_m)
+            tints.push(color::rgba(0.2, 0.85, 1.0, 1.0)) // Glowing cyan
+
+            // Drone wing satellites
+            let wing_l = math::mat4_mul(math::mat4_translate(drone_pos.x - 1.8, drone_pos.y, drone_pos.z), math::mat4_scale(0.5, 0.3, 1.0))
+            let wing_r = math::mat4_mul(math::mat4_translate(drone_pos.x + 1.8, drone_pos.y, drone_pos.z), math::mat4_scale(0.5, 0.3, 1.0))
+            models.push(wing_l)
+            tints.push(color::rgba(1.0, 0.2, 0.5, 1.0))
+            models.push(wing_r)
+            tints.push(color::rgba(1.0, 0.2, 0.5, 1.0))
+
+            // 3. Amphitheater Perimeter Pillars
+            let mut p = 0
+            while p < 16 {
+                let p_ang = ((p as f32) / 16.0) * 6.283185
+                let px = math::sin(p_ang) * 42.0
+                let pz = math::cos(p_ang) * 42.0
+                let pm = math::mat4_mul(math::mat4_translate(px, 4.0, pz), math::mat4_scale(2.0, 8.0, 2.0))
+                models.push(pm)
+                tints.push(color::rgba(0.5, 0.55, 0.65, 1.0))
+                p += 1
+            }
+
+            platform3d::draw_instances_tinted(cube_mesh, models, tints)
+            platform3d::present(0.04, 0.05, 0.08)
+        }
+    }
+}

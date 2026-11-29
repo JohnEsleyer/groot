@@ -52,6 +52,8 @@ cd _groot
 | [`10_procedural_mesh_3d/`](10_procedural_mesh_3d/README.md) | **Procedural Mesh (3D)** | 3D | Builds a custom octahedron vertex/index buffer in Ube, uploads it, and tumbles it with quaternions. |
 | [`11_particle_fountain_3d/`](11_particle_fountain_3d/README.md) | **Particle Fountain (3D)** | 3D | 300 gravity-driven particles with ground bounces, lifecycle recycling, and `color::lerp` gradients. |
 | [`flappy_groot/`](flappy_groot/README.md) | **Flappy Groot** | 2D | Full Flappy Bird game loop with entity recycling, flap physics, and regional scratch rendering. |
+| [`camera/`](camera/README.md) | **3D Camera Systems Suite** | 3D | Five standalone camera controllers: first-person, third-person orbit, isometric tactical, cinematic shake, and spring-lag with dynamic FOV. |
+| [`lighting/`](lighting/README.md) | **Lighting Laboratory** | 2D/3D | Day/night cycles, studio rigs, 2D torch attenuation, point-light grids, and rim/Fresnel lighting. |
 
 ---
 
@@ -131,6 +133,29 @@ cargo run --manifest-path host/Cargo.toml -- particles3d.wasm
 cargo run --manifest-path host/Cargo.toml -- flappy.wasm
 ```
 
+### 13. Camera Systems Suite
+
+The camera suite is nested under `examples/camera/` and each sub-project carries its
+own `ube.mod`, so build from inside the chosen example:
+
+```bash
+cd examples/camera/01_first_person
+../../../../bin/ube build main.ube --target=wasi2 -o fps.wasm
+cargo run --manifest-path ../../../../host/Cargo.toml -- fps.wasm
+```
+
+Or use the runner helper with a nested path:
+
+```bash
+./run.sh camera/01_first_person
+./run.sh camera/02_third_person
+./run.sh camera/03_top_down_isometric
+./run.sh camera/04_cinematic_orbit
+./run.sh camera/05_smooth_spring
+```
+
+See [`camera/README.md`](camera/README.md) for the math and controls of each controller.
+
 ---
 
 ## One-Line Verification Script
@@ -139,10 +164,8 @@ To build and verify compilation for all examples at once:
 
 ```bash
 cd _groot
-for ex in examples/*; do
-  if [ -d "$ex" ]; then
-    echo "Compiling $ex..."
-    ../bin/ube build "$ex/main.ube" --target=wasi2 -o /dev/null
-  fi
+find examples -name main.ube | sort | while read -r entry; do
+  echo "Compiling $entry..."
+  ../bin/ube build "$entry" --target=wasi2 -o /dev/null
 done
 ```

@@ -1,0 +1,198 @@
+package main
+
+import "github.com/JohnEsleyer/groot/app" as app
+import "github.com/JohnEsleyer/groot/math" as math
+import "github.com/JohnEsleyer/groot/render3d" as render3d
+import "github.com/JohnEsleyer/groot/platform3d" as platform3d
+import "github.com/JohnEsleyer/groot/color" as color
+import "github.com/JohnEsleyer/groot/input" as input
+import "github.com/JohnEsleyer/groot/trace" as trace
+
+struct Obstacle {
+    pos:   math::Vec3,
+    scale: math::Vec3,
+    tint:  color::Color
+}
+
+fn clamp_f32(v: f32, min_val: f32, max_val: f32) -> f32 {
+    if v < min_val { return min_val }
+    if v > max_val { return max_val }
+    return v
+}
+
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    return a + (b - a) * t
+}
+
+fn lerp_vec3(a: math::Vec3, b: math::Vec3, t: f32) -> math::Vec3 {
+    return math::vec3(
+        lerp_f32(a.x, b.x, t),
+        lerp_f32(a.y, b.y, t),
+        lerp_f32(a.z, b.z, t)
+    )
+}
+
+fn main() {
+    let mut game = app::app_new(app::EngineConfig{
+        width: 1280,
+        height: 720,
+        title: "Groot Camera - 02 Third Person Orbit & Follow"
+    })
+    game.start()
+
+    let cube_mesh = platform3d::load_cube_mesh()
+    let plane_mesh = platform3d::load_plane_mesh(120.0)
+
+    // Player state
+    let mut player_pos = math::vec3(0.0, 0.0, 0.0)
+    let move_speed: f32 = 14.0
+
+    // Camera boom arm parameters
+    let mut orbit_yaw: f32 = 0.0
+    let mut orbit_pitch: f32 = 0.38  // ~22 degrees elevation
+    let mut orbit_dist: f32 = 14.0
+    let orbit_speed: f32 = 2.0
+
+    // Smoothly damped camera position
+    let mut cam_pos = math::vec3(0.0, 6.0, 14.0)
+
+    // Scatter obstacles around the arena
+    let mut obstacles = []Obstacle{}
+    let mut r_idx = 0
+    while r_idx < 18 {
+        let angle = ((r_idx as f32) / 18.0) * 6.283185
+        let dist = 14.0 + (((r_idx * 7) % 15) as f32) * 1.5
+        let ox = math::sin(angle) * dist
+        let oz = math::cos(angle) * dist
+        let h = 2.0 + ((r_idx % 4) as f32) * 1.5
+        obstacles.push(Obstacle{
+            pos: math::vec3(ox, h * 0.5, oz),
+            scale: math::vec3(2.5, h, 2.5),
+            tint: color::rgba(0.45, 0.50, 0.60, 1.0)
+        })
+        r_idx += 1
+    }
+
+    while game.is_running {
+        game.begin_frame()
+        if game.input.is_key_pressed(input::key_escape()) {
+            game.stop()
+        }
+
+        let dt = trace::dt()
+
+        // 1. Camera Orbit Controls (Arrow Keys & Q/E zoom)
+        if game.input.is_key_down(input::key_left()) {
+            orbit_yaw -= orbit_speed * dt
+        }
+        if game.input.is_key_down(input::key_right()) {
+            orbit_yaw += orbit_speed * dt
+        }
+        if game.input.is_key_down(input::key_up()) {
+            orbit_pitch += orbit_speed * dt
+        }
+        if game.input.is_key_down(input::key_down()) {
+            orbit_pitch -= orbit_speed * dt
+        }
+        orbit_pitch = clamp_f32(orbit_pitch, 0.10, 1.35)
+
+        if game.input.is_key_down(input::key_q()) {
+            orbit_dist -= 12.0 * dt
+        }
+        if game.input.is_key_down(input::key_e()) {
+            orbit_dist += 12.0 * dt
+        }
+        orbit_dist = clamp_f32(orbit_dist, 5.0, 32.0)
+
+        // 2. Camera-Relative Movement
+        // Camera ground vectors
+        let cam_fwd = math::vec3(math::sin(orbit_yaw), 0.0, 0.0 - math::cos(orbit_yaw)).normalized()
+        let cam_right = math::vec3(math::cos(orbit_yaw), 0.0, math::sin(orbit_yaw)).normalized()
+
+        let mut move_dir = math::vec3_zero()
+        if game.input.is_key_down(input::key_w()) {
+            move_dir = move_dir.add(cam_fwd)
+        }
+        if game.input.is_key_down(input::key_s()) {
+            move_dir = move_dir.sub(cam_fwd)
+        }
+        if game.input.is_key_down(input::key_d()) {
+            move_dir = move_dir.add(cam_right)
+        }
+        if game.input.is_key_down(input::key_a()) {
+            move_dir = move_dir.sub(cam_right)
+        }
+
+        if move_dir.len_sq() > 0.001 {
+            let norm_move = move_dir.normalized()
+            player_pos = player_pos.add(norm_move.scale(move_speed * dt))
+        }
+
+        // 3. Spherical Offset Calculation
+        let look_target = player_pos.add(math::vec3(0.0, 1.6, 0.0)) // Target torso/head
+
+        let off_x = math::sin(orbit_yaw) * math::cos(orbit_pitch) * orbit_dist
+        let off_y = math::sin(orbit_pitch) * orbit_dist
+        let off_z = math::cos(orbit_yaw) * math::cos(orbit_pitch) * orbit_dist
+        let desired_cam_pos = look_target.add(math::vec3(off_x, off_y, off_z))
+
+        // Smooth Exponential Lag Follow
+        let smooth_rate = clamp_f32(9.0 * dt, 0.0, 1.0)
+        cam_pos = lerp_vec3(cam_pos, desired_cam_pos, smooth_rate)
+
+        let cam = render3d::Camera3D{
+            position: math::vec3(cam_pos.x, cam_pos.y, cam_pos.z),
+            target:   math::vec3(look_target.x, look_target.y, look_target.z),
+            up:       math::vec3(0.0, 1.0, 0.0),
+            fov_y:    0.785398, // 45 degrees
+            aspect:   1280.0 / 720.0,
+            near:     0.1,
+            far:      400.0
+        }
+
+        arena {
+            platform3d::set_camera(cam.view_projection(), cam.position)
+            platform3d::set_directional_light(math::vec3(-0.5, -1.0, -0.3), color::white(), 1.0)
+
+            // Ground floor
+            let mut ground_inst = []math::Mat4{}
+            ground_inst.push(math::mat4_translate(0.0, 0.0, 0.0))
+            platform3d::draw_instances(plane_mesh, ground_inst)
+
+            let mut models = []math::Mat4{}
+            let mut tints = []color::Color{}
+
+            // 1. Player Character (Torso + Forward Direction Visor)
+            let body_m = math::mat4_mul(
+                math::mat4_translate(player_pos.x, player_pos.y + 1.0, player_pos.z),
+                math::mat4_scale(1.2, 2.0, 1.2)
+            )
+            models.push(body_m)
+            tints.push(color::rgba(0.2, 0.75, 0.95, 1.0)) // Cyan body
+
+            // Visor indicates facing direction
+            let visor_m = math::mat4_mul(
+                math::mat4_translate(player_pos.x, player_pos.y + 1.6, player_pos.z - 0.65),
+                math::mat4_scale(0.8, 0.35, 0.3)
+            )
+            models.push(visor_m)
+            tints.push(color::rgba(1.0, 0.85, 0.2, 1.0)) // Gold visor
+
+            // 2. Obstacles
+            let mut i = 0
+            while i < obstacles.len {
+                let obs = obstacles[i]
+                let m = math::mat4_mul(
+                    math::mat4_translate(obs.pos.x, obs.pos.y, obs.pos.z),
+                    math::mat4_scale(obs.scale.x, obs.scale.y, obs.scale.z)
+                )
+                models.push(m)
+                tints.push(obs.tint)
+                i += 1
+            }
+
+            platform3d::draw_instances_tinted(cube_mesh, models, tints)
+            platform3d::present(0.06, 0.07, 0.11)
+        }
+    }
+}

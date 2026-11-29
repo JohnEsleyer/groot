@@ -1,0 +1,17 @@
+[project]
+name = "camera_smooth_spring"
+version = "0.1.0"
+
+[window]
+width = 1280
+height = 720
+title = "Groot Camera — 05 Elastic Spring Lag & Dynamic FOV"
+vsync = true
+fps = 60
+
+[render]
+clear_color = [0.04, 0.04, 0.07, 1.0]
+
+[build]
+entry = "main.ube"
+target = "component"

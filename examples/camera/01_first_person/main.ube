@@ -1,0 +1,181 @@
+package main
+
+import "github.com/JohnEsleyer/groot/app" as app
+import "github.com/JohnEsleyer/groot/math" as math
+import "github.com/JohnEsleyer/groot/render3d" as render3d
+import "github.com/JohnEsleyer/groot/platform3d" as platform3d
+import "github.com/JohnEsleyer/groot/color" as color
+import "github.com/JohnEsleyer/groot/input" as input
+import "github.com/JohnEsleyer/groot/trace" as trace
+
+struct Pillar {
+    pos:   math::Vec3,
+    scale: math::Vec3,
+    tint:  color::Color
+}
+
+fn clamp_f32(v: f32, min_val: f32, max_val: f32) -> f32 {
+    if v < min_val { return min_val }
+    if v > max_val { return max_val }
+    return v
+}
+
+fn main() {
+    let mut game = app::app_new(app::EngineConfig{
+        width: 1280,
+        height: 720,
+        title: "Groot Camera - 01 First Person Controller"
+    })
+    game.start()
+
+    let cube_mesh = platform3d::load_cube_mesh()
+    let plane_mesh = platform3d::load_plane_mesh(160.0)
+
+    // Camera initial state
+    let mut cam_pos = math::vec3(0.0, 2.0, 10.0)
+    let mut yaw: f32 = 0.0         // 0 rad = facing -Z (North)
+    let mut pitch: f32 = 0.0       // 0 rad = horizon
+
+    let move_speed: f32 = 16.0
+    let look_speed: f32 = 2.4
+
+    // Populate landmark pillars at the 4 cardinal directions and courtyard
+    let mut pillars = []Pillar{}
+
+    // North (Red Citadel)
+    pillars.push(Pillar{ pos: math::vec3(0.0, 10.0, -50.0), scale: math::vec3(4.0, 20.0, 4.0), tint: color::rgba(0.9, 0.2, 0.2, 1.0) })
+    // East (Blue Obelisk)
+    pillars.push(Pillar{ pos: math::vec3(50.0, 8.0, 0.0), scale: math::vec3(3.5, 16.0, 3.5), tint: color::rgba(0.2, 0.5, 0.95, 1.0) })
+    // South (Green Monolith)
+    pillars.push(Pillar{ pos: math::vec3(0.0, 9.0, 50.0), scale: math::vec3(3.8, 18.0, 3.8), tint: color::rgba(0.2, 0.85, 0.35, 1.0) })
+    // West (Gold Archway)
+    pillars.push(Pillar{ pos: math::vec3(-50.0, 7.0, 0.0), scale: math::vec3(3.5, 14.0, 3.5), tint: color::rgba(0.95, 0.8, 0.2, 1.0) })
+
+    // Inner courtyard colonnade (ring of pillars)
+    let mut c_x = -3
+    while c_x <= 3 {
+        let mut c_z = -3
+        while c_z <= 3 {
+            if c_x == -3 || c_x == 3 || c_z == -3 || c_z == 3 {
+                let px = (c_x as f32) * 8.0
+                let pz = (c_z as f32) * 8.0
+                let h = 3.0 + ((c_x * 2 + c_z * 5) % 3) as f32
+                pillars.push(Pillar{
+                    pos: math::vec3(px, h * 0.5, pz),
+                    scale: math::vec3(1.4, h, 1.4),
+                    tint: color::rgba(0.65, 0.68, 0.72, 1.0)
+                })
+            }
+            c_z += 2
+        }
+        c_x += 2
+    }
+
+    while game.is_running {
+        game.begin_frame()
+        if game.input.is_key_pressed(input::key_escape()) {
+            game.stop()
+        }
+
+        let dt = trace::dt()
+
+        // 1. Look Orientation via Arrow Keys
+        if game.input.is_key_down(input::key_left()) {
+            yaw -= look_speed * dt
+        }
+        if game.input.is_key_down(input::key_right()) {
+            yaw += look_speed * dt
+        }
+        if game.input.is_key_down(input::key_up()) {
+            pitch += look_speed * dt
+        }
+        if game.input.is_key_down(input::key_down()) {
+            pitch -= look_speed * dt
+        }
+        // Clamp pitch to prevent vertical flip (~85 degrees)
+        pitch = clamp_f32(pitch, -1.48, 1.48)
+
+        // 2. Compute Direction Vectors
+        let cos_p = math::cos(pitch)
+        let sin_p = math::sin(pitch)
+        let sin_y = math::sin(yaw)
+        let cos_y = math::cos(yaw)
+
+        // 3D forward vector for looking
+        let fwd_x = sin_y * cos_p
+        let fwd_y = sin_p
+        let fwd_z = 0.0 - cos_y * cos_p
+        let forward = math::vec3(fwd_x, fwd_y, fwd_z).normalized()
+
+        // Horizontal forward & right vectors for ground movement
+        let h_fwd = math::vec3(sin_y, 0.0, 0.0 - cos_y).normalized()
+        let h_right = math::vec3(cos_y, 0.0, sin_y).normalized()
+
+        // 3. Movement via WASD
+        if game.input.is_key_down(input::key_w()) {
+            cam_pos = cam_pos.add(h_fwd.scale(move_speed * dt))
+        }
+        if game.input.is_key_down(input::key_s()) {
+            cam_pos = cam_pos.sub(h_fwd.scale(move_speed * dt))
+        }
+        if game.input.is_key_down(input::key_d()) {
+            cam_pos = cam_pos.add(h_right.scale(move_speed * dt))
+        }
+        if game.input.is_key_down(input::key_a()) {
+            cam_pos = cam_pos.sub(h_right.scale(move_speed * dt))
+        }
+
+        // Vertical fly / crouch controls: E / Space = Up, Q = Down
+        if game.input.is_key_down(input::key_e()) || game.input.is_key_down(input::key_space()) {
+            cam_pos.y += move_speed * 0.8 * dt
+        }
+        if game.input.is_key_down(input::key_q()) {
+            cam_pos.y -= move_speed * 0.8 * dt
+        }
+        // Floor collision
+        if cam_pos.y < 1.6 {
+            cam_pos.y = 1.6
+        }
+
+        // 4. Construct Camera3D
+        let target = cam_pos.add(forward)
+        let cam = render3d::Camera3D{
+            position: math::vec3(cam_pos.x, cam_pos.y, cam_pos.z),
+            target:   math::vec3(target.x, target.y, target.z),
+            up:       math::vec3(0.0, 1.0, 0.0),
+            fov_y:    1.047198, // 60 degrees in radians
+            aspect:   1280.0 / 720.0,
+            near:     0.1,
+            far:      500.0
+        }
+
+        arena {
+            platform3d::set_camera(cam.view_projection(), cam.position)
+            platform3d::set_directional_light(math::vec3(-0.4, -1.0, -0.3), color::white(), 0.95)
+
+            // Ground floor
+            let mut ground_inst = []math::Mat4{}
+            ground_inst.push(math::mat4_translate(0.0, 0.0, 0.0))
+            platform3d::draw_instances(plane_mesh, ground_inst)
+
+            // Render all scene pillars
+            let mut models = []math::Mat4{}
+            let mut tints = []color::Color{}
+
+            let mut i = 0
+            while i < pillars.len {
+                let p = pillars[i]
+                let m = math::mat4_mul(
+                    math::mat4_translate(p.pos.x, p.pos.y, p.pos.z),
+                    math::mat4_scale(p.scale.x, p.scale.y, p.scale.z)
+                )
+                models.push(m)
+                tints.push(p.tint)
+                i += 1
+            }
+
+            platform3d::draw_instances_tinted(cube_mesh, models, tints)
+            platform3d::present(0.08, 0.10, 0.15)
+        }
+    }
+}

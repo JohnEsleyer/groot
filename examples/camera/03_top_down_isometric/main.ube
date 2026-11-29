@@ -1,0 +1,205 @@
+package main
+
+import "github.com/JohnEsleyer/groot/app" as app
+import "github.com/JohnEsleyer/groot/math" as math
+import "github.com/JohnEsleyer/groot/render3d" as render3d
+import "github.com/JohnEsleyer/groot/platform3d" as platform3d
+import "github.com/JohnEsleyer/groot/color" as color
+import "github.com/JohnEsleyer/groot/input" as input
+import "github.com/JohnEsleyer/groot/trace" as trace
+
+struct Building {
+    pos:   math::Vec3,
+    scale: math::Vec3,
+    tint:  color::Color
+}
+
+fn clamp_f32(v: f32, min_val: f32, max_val: f32) -> f32 {
+    if v < min_val { return min_val }
+    if v > max_val { return max_val }
+    return v
+}
+
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    return a + (b - a) * t
+}
+
+fn lerp_vec3(a: math::Vec3, b: math::Vec3, t: f32) -> math::Vec3 {
+    return math::vec3(
+        lerp_f32(a.x, b.x, t),
+        lerp_f32(a.y, b.y, t),
+        lerp_f32(a.z, b.z, t)
+    )
+}
+
+fn main() {
+    let mut game = app::app_new(app::EngineConfig{
+        width: 1280,
+        height: 720,
+        title: "Groot Camera - 03 Top-Down / Isometric Tactical"
+    })
+    game.start()
+
+    let cube_mesh = platform3d::load_cube_mesh()
+    let plane_mesh = platform3d::load_plane_mesh(200.0)
+
+    // Camera focal center (target on ground plane)
+    let mut focal_target = math::vec3(0.0, 0.0, 0.0)
+    let mut smooth_focal = math::vec3(0.0, 0.0, 0.0)
+
+    // Tactical camera angle: 55 degrees elevation (~0.96 rad), 45 degrees yaw (~0.785 rad)
+    let mut cam_yaw: f32 = 0.785398
+    let cam_pitch: f32 = 0.959931
+    let mut zoom_dist: f32 = 42.0
+
+    let pan_speed: f32 = 28.0
+
+    // Construct a settlement / base with houses, walls, and defensive towers
+    let mut buildings = []Building{}
+
+    // Central Citadel Keep
+    buildings.push(Building{ pos: math::vec3(0.0, 4.0, 0.0), scale: math::vec3(8.0, 8.0, 8.0), tint: color::rgba(0.85, 0.82, 0.75, 1.0) })
+    buildings.push(Building{ pos: math::vec3(0.0, 9.0, 0.0), scale: math::vec3(4.0, 3.0, 4.0), tint: color::rgba(0.95, 0.35, 0.25, 1.0) })
+
+    // Perimeter Defensive Walls
+    let mut w_i = -4
+    while w_i <= 4 {
+        let coord = (w_i as f32) * 6.0
+        // North Wall
+        buildings.push(Building{ pos: math::vec3(coord, 1.5, -26.0), scale: math::vec3(5.5, 3.0, 2.0), tint: color::rgba(0.55, 0.58, 0.62, 1.0) })
+        // South Wall
+        buildings.push(Building{ pos: math::vec3(coord, 1.5, 26.0), scale: math::vec3(5.5, 3.0, 2.0), tint: color::rgba(0.55, 0.58, 0.62, 1.0) })
+        // East Wall
+        buildings.push(Building{ pos: math::vec3(26.0, 1.5, coord), scale: math::vec3(2.0, 3.0, 5.5), tint: color::rgba(0.55, 0.58, 0.62, 1.0) })
+        // West Wall
+        buildings.push(Building{ pos: math::vec3(-26.0, 1.5, coord), scale: math::vec3(2.0, 3.0, 5.5), tint: color::rgba(0.55, 0.58, 0.62, 1.0) })
+        w_i += 1
+    }
+
+    // Corner Watchtowers
+    buildings.push(Building{ pos: math::vec3(-26.0, 4.5, -26.0), scale: math::vec3(4.0, 9.0, 4.0), tint: color::rgba(0.35, 0.40, 0.50, 1.0) })
+    buildings.push(Building{ pos: math::vec3(26.0, 4.5, -26.0), scale: math::vec3(4.0, 9.0, 4.0), tint: color::rgba(0.35, 0.40, 0.50, 1.0) })
+    buildings.push(Building{ pos: math::vec3(-26.0, 4.5, 26.0), scale: math::vec3(4.0, 9.0, 4.0), tint: color::rgba(0.35, 0.40, 0.50, 1.0) })
+    buildings.push(Building{ pos: math::vec3(26.0, 4.5, 26.0), scale: math::vec3(4.0, 9.0, 4.0), tint: color::rgba(0.35, 0.40, 0.50, 1.0) })
+
+    // Autonomous Patrol Unit
+    let mut patrol_t: f32 = 0.0
+
+    while game.is_running {
+        game.begin_frame()
+        if game.input.is_key_pressed(input::key_escape()) {
+            game.stop()
+        }
+
+        let dt = trace::dt()
+        patrol_t += dt * 0.8
+
+        // 1. Tactical Panning Controls (WASD or Arrow Keys)
+        // Pan directions projected along the isometric ground axes
+        let pan_fwd = math::vec3(math::sin(cam_yaw), 0.0, 0.0 - math::cos(cam_yaw)).normalized()
+        let pan_right = math::vec3(math::cos(cam_yaw), 0.0, math::sin(cam_yaw)).normalized()
+
+        if game.input.is_key_down(input::key_w()) || game.input.is_key_down(input::key_up()) {
+            focal_target = focal_target.add(pan_fwd.scale(pan_speed * dt))
+        }
+        if game.input.is_key_down(input::key_s()) || game.input.is_key_down(input::key_down()) {
+            focal_target = focal_target.sub(pan_fwd.scale(pan_speed * dt))
+        }
+        if game.input.is_key_down(input::key_d()) || game.input.is_key_down(input::key_right()) {
+            focal_target = focal_target.add(pan_right.scale(pan_speed * dt))
+        }
+        if game.input.is_key_down(input::key_a()) || game.input.is_key_down(input::key_left()) {
+            focal_target = focal_target.sub(pan_right.scale(pan_speed * dt))
+        }
+
+        // Q / E: Rotate isometric view angle in 45-degree steps
+        if game.input.is_key_pressed(input::key_q()) {
+            cam_yaw -= 0.785398
+        }
+        if game.input.is_key_pressed(input::key_e()) {
+            cam_yaw += 0.785398
+        }
+
+        // R / F: Zoom in / Zoom out
+        if game.input.is_key_down(input::key_r()) {
+            zoom_dist -= 20.0 * dt
+        }
+        if game.input.is_key_down(input::key_f()) {
+            zoom_dist += 20.0 * dt
+        }
+        zoom_dist = clamp_f32(zoom_dist, 16.0, 75.0)
+
+        // Space: Re-center focal point on central keep
+        if game.input.is_key_pressed(input::key_space()) {
+            focal_target = math::vec3_zero()
+        }
+
+        // Smoothly interpolate camera focal position
+        smooth_focal = lerp_vec3(smooth_focal, focal_target, clamp_f32(10.0 * dt, 0.0, 1.0))
+
+        // Compute isometric eye coordinates
+        let off_x = math::sin(cam_yaw) * math::cos(cam_pitch) * zoom_dist
+        let off_y = math::sin(cam_pitch) * zoom_dist
+        let off_z = math::cos(cam_yaw) * math::cos(cam_pitch) * zoom_dist
+        let cam_eye = smooth_focal.add(math::vec3(off_x, off_y, off_z))
+
+        let cam = render3d::Camera3D{
+            position: math::vec3(cam_eye.x, cam_eye.y, cam_eye.z),
+            target:   math::vec3(smooth_focal.x, smooth_focal.y, smooth_focal.z),
+            up:       math::vec3(0.0, 1.0, 0.0),
+            fov_y:    0.610865, // 35 degrees narrow tactical FOV (approximates orthographic perspective)
+            aspect:   1280.0 / 720.0,
+            near:     0.1,
+            far:      500.0
+        }
+
+        // Patrol unit position along an oval circuit
+        let patrol_x = math::sin(patrol_t) * 18.0
+        let patrol_z = math::cos(patrol_t) * 18.0
+
+        arena {
+            platform3d::set_camera(cam.view_projection(), cam.position)
+            platform3d::set_directional_light(math::vec3(-0.6, -1.0, -0.4), color::white(), 0.95)
+
+            // Terrain plane
+            let mut ground_inst = []math::Mat4{}
+            ground_inst.push(math::mat4_translate(0.0, 0.0, 0.0))
+            platform3d::draw_instances(plane_mesh, ground_inst)
+
+            let mut models = []math::Mat4{}
+            let mut tints = []color::Color{}
+
+            // 1. Render all buildings and defensive walls
+            let mut b_idx = 0
+            while b_idx < buildings.len {
+                let b = buildings[b_idx]
+                let m = math::mat4_mul(
+                    math::mat4_translate(b.pos.x, b.pos.y, b.pos.z),
+                    math::mat4_scale(b.scale.x, b.scale.y, b.scale.z)
+                )
+                models.push(m)
+                tints.push(b.tint)
+                b_idx += 1
+            }
+
+            // 2. Moving patrol unit (Green Scout Cube)
+            let patrol_m = math::mat4_mul(
+                math::mat4_translate(patrol_x, 1.0, patrol_z),
+                math::mat4_scale(1.6, 1.6, 1.6)
+            )
+            models.push(patrol_m)
+            tints.push(color::rgba(0.2, 0.9, 0.4, 1.0))
+
+            // 3. Focal Target Reticle Indicator on ground
+            let reticle_m = math::mat4_mul(
+                math::mat4_translate(smooth_focal.x, 0.08, smooth_focal.z),
+                math::mat4_scale(2.2, 0.1, 2.2)
+            )
+            models.push(reticle_m)
+            tints.push(color::rgba(1.0, 0.9, 0.1, 0.85)) // Yellow reticle
+
+            platform3d::draw_instances_tinted(cube_mesh, models, tints)
+            platform3d::present(0.08, 0.09, 0.13)
+        }
+    }
+}

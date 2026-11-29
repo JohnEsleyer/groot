@@ -1,0 +1,17 @@
+[project]
+name = "camera_third_person"
+version = "0.1.0"
+
+[window]
+width = 1280
+height = 720
+title = "Groot Camera — 02 Third Person Orbit & Follow"
+vsync = true
+fps = 60
+
+[render]
+clear_color = [0.06, 0.07, 0.11, 1.0]
+
+[build]
+entry = "main.ube"
+target = "component"

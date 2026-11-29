@@ -1,0 +1,17 @@
+[project]
+name = "camera_top_down_isometric"
+version = "0.1.0"
+
+[window]
+width = 1280
+height = 720
+title = "Groot Camera — 03 Top-Down / Isometric Tactical"
+vsync = true
+fps = 60
+
+[render]
+clear_color = [0.08, 0.09, 0.13, 1.0]
+
+[build]
+entry = "main.ube"
+target = "component"
