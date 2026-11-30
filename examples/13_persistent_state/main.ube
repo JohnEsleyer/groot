@@ -1,0 +1,50 @@
+package main
+
+import "github.com/JohnEsleyer/groot/app" as app
+import "github.com/JohnEsleyer/groot/color" as color
+import "github.com/JohnEsleyer/groot/input" as input
+
+struct SessionState {
+    score: i32,
+    best:  i32
+}
+
+fn main() {
+    let mut game = app::app_new_from_manifest()
+    game.start()
+
+    // This state lives outside the frame arena, so it remains available next frame.
+    let mut session = SessionState{ score: 0, best: 0 }
+
+    while game.is_running {
+        game.begin_frame()
+
+        if game.input.is_key_pressed(input::key_space()) {
+            session.score += 1
+            if session.score > session.best {
+                session.best = session.score
+            }
+        }
+        if game.input.is_key_pressed(input::key_r()) {
+            session.score = 0
+        }
+        if game.input.is_key_pressed(input::key_escape()) {
+            game.stop()
+        }
+
+        arena {
+            // Bar widths are derived from persistent values. Only drawing scratch
+            // is scoped to this frame and reclaimed when the arena closes.
+            let current_width = 24.0 + (session.score % 30) as f32 * 14.0
+            let best_width = 24.0 + (session.best % 30) as f32 * 14.0
+
+            game.batcher.draw_text("SESSION SCORE", 40.0, 50.0, 2.0, color::white())
+            game.batcher.draw_text("SPACE: +1     R: RESET     ESC: QUIT", 40.0, 82.0, 1.0, color::white())
+            game.batcher.draw_text("CURRENT", 40.0, 140.0, 1.0, color::green())
+            game.draw_rect(40.0, 162.0, current_width, 18.0, color::green())
+            game.batcher.draw_text("BEST THIS SESSION", 40.0, 210.0, 1.0, color::yellow())
+            game.draw_rect(40.0, 232.0, best_width, 18.0, color::yellow())
+            game.present()
+        }
+    }
+}

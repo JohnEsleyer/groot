@@ -35,6 +35,7 @@ cd _groot
 ./run.sh 09_frustum_culling_3d
 ./run.sh 10_procedural_mesh_3d
 ./run.sh 11_particle_fountain_3d
+./run.sh 13_persistent_state
 ./run.sh flappy_groot
 ```
 
@@ -51,6 +52,7 @@ cd _groot
 | [`09_frustum_culling_3d/`](09_frustum_culling_3d/README.md) | **Frustum Culling (3D)** | 3D | Extracts `math::Frustum` planes and culls 400 pillars against `math::AABB3D` bounds before submitting instances. |
 | [`10_procedural_mesh_3d/`](10_procedural_mesh_3d/README.md) | **Procedural Mesh (3D)** | 3D | Builds a custom octahedron vertex/index buffer in Ube, uploads it, and tumbles it with quaternions. |
 | [`11_particle_fountain_3d/`](11_particle_fountain_3d/README.md) | **Particle Fountain (3D)** | 3D | 300 gravity-driven particles with ground bounces, lifecycle recycling, and `color::lerp` gradients. |
+| [`13_persistent_state/`](13_persistent_state/README.md) | **Persistent Session State** | 2D | Keeps score and session-best values alive between frames while rendering scratch data inside a regional arena. |
 | [`flappy_groot/`](flappy_groot/README.md) | **Flappy Groot** | 2D | Full Flappy Bird game loop with entity recycling, flap physics, and regional scratch rendering. |
 | [`camera/`](camera/README.md) | **3D Camera Systems Suite** | 3D | Five standalone camera controllers: first-person, third-person orbit, isometric tactical, cinematic shake, and spring-lag with dynamic FOV. |
 | [`lighting/`](lighting/README.md) | **Lighting Laboratory** | 2D/3D | Day/night cycles, studio rigs, 2D torch attenuation, point-light grids, and rim/Fresnel lighting. |
