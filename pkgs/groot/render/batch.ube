@@ -89,6 +89,104 @@ pub fn (mut b SpriteBatcher) draw_rect_rgba(
     b.draw_quad(x, y, w, h, 0.0, 0.0, 1.0, 1.0, move c)
 }
 
+// Compact embedded 8x8 debug font. Unsupported characters render as blank.
+fn glyph_row(ascii: i32, row: i32) -> i32 {
+    if ascii == 65 { // A
+        if row == 0 { return 24 } if row == 1 { return 36 } if row == 2 { return 66 }
+        if row == 3 { return 126 } if row == 4 || row == 5 || row == 6 { return 66 }
+    } else if ascii == 66 { // B
+        if row == 0 || row == 3 || row == 6 { return 124 }
+        if row == 1 || row == 2 || row == 4 || row == 5 { return 66 }
+    } else if ascii == 67 { // C
+        if row == 0 || row == 6 { return 60 }
+        if row >= 1 && row <= 5 { return 64 }
+    } else if ascii == 68 { // D
+        if row == 0 || row == 6 { return 120 }
+        if row >= 1 && row <= 5 { return 66 }
+    } else if ascii == 69 { // E
+        if row == 0 { return 126 } if row == 1 || row == 2 || row == 4 || row == 5 { return 64 }
+        if row == 3 { return 120 } if row == 6 { return 126 }
+    } else if ascii == 70 { // F
+        if row == 0 { return 126 } if row == 1 || row == 2 || row == 4 || row == 5 || row == 6 { return 64 }
+        if row == 3 { return 120 }
+    } else if ascii == 71 { // G
+        if row == 0 || row == 6 { return 60 } if row == 1 || row == 5 { return 66 }
+        if row == 2 { return 64 } if row == 3 { return 78 } if row == 4 { return 66 }
+    } else if ascii == 72 { // H
+        if row == 3 { return 126 }
+        if row >= 0 && row <= 6 { return 66 }
+    } else if ascii == 73 { // I
+        if row == 0 || row == 6 { return 62 } if row == 1 || row == 5 { return 8 }
+        if row >= 2 && row <= 4 { return 8 }
+    } else if ascii == 76 { // L
+        if row == 6 { return 126 }
+        if row >= 0 && row <= 5 { return 64 }
+    } else if ascii == 78 { // N
+        if row >= 0 && row <= 6 { return 66 | (64 >> row) | (1 << row) }
+    } else if ascii == 79 { // O
+        if row == 0 || row == 6 { return 60 } if row >= 1 && row <= 5 { return 66 }
+    } else if ascii == 80 { // P
+        if row == 0 || row == 3 { return 124 }
+        if row == 1 || row == 2 { return 66 }
+        if row >= 4 && row <= 6 { return 64 }
+    } else if ascii == 82 { // R
+        if row == 0 { return 124 } if row == 1 || row == 2 { return 66 }
+        if row == 3 { return 124 } if row == 4 { return 80 } if row == 5 { return 72 } if row == 6 { return 68 }
+    } else if ascii == 83 { // S
+        if row == 0 || row == 6 { return 60 } if row == 1 { return 66 }
+        if row == 2 { return 64 } if row == 3 { return 60 } if row == 4 { return 2 } if row == 5 { return 66 }
+    } else if ascii == 84 { // T
+        if row == 0 { return 127 } if row >= 1 && row <= 6 { return 8 }
+    } else if ascii == 86 { // V
+        if row == 0 || row == 1 { return 66 }
+        if row == 2 || row == 3 { return 36 }
+        if row == 4 || row == 5 { return 24 }
+        if row == 6 { return 8 }
+    } else if ascii >= 48 && ascii <= 57 { // digits
+        if ascii == 48 { if row == 0 || row == 6 { return 60 } if row >= 1 && row <= 5 { return 66 } }
+        if ascii == 49 { if row == 0 { return 24 } if row >= 1 && row <= 5 { return 8 } if row == 6 { return 62 } }
+        if ascii == 50 { if row == 0 { return 60 } if row == 1 { return 66 } if row == 2 { return 2 } if row == 3 { return 12 } if row == 4 { return 48 } if row == 5 { return 64 } if row == 6 { return 126 } }
+        if ascii == 51 { if row == 0 || row == 6 { return 60 } if row == 1 || row == 5 { return 66 } if row == 2 { return 2 } if row == 3 { return 28 } if row == 4 { return 2 } }
+        if ascii == 52 { if row == 0 { return 12 } if row == 1 { return 20 } if row == 2 { return 36 } if row == 3 { return 68 } if row == 4 { return 126 } if row == 5 || row == 6 { return 4 } }
+        if ascii == 53 { if row == 0 { return 126 } if row == 1 { return 64 } if row == 2 { return 124 } if row == 3 { return 2 } if row == 4 { return 2 } if row == 5 { return 66 } if row == 6 { return 60 } }
+        if ascii == 54 { if row == 0 { return 28 } if row == 1 { return 32 } if row == 2 { return 64 } if row == 3 { return 124 } if row == 4 || row == 5 { return 66 } if row == 6 { return 60 } }
+        if ascii == 55 { if row == 0 { return 126 } if row == 1 { return 2 } if row == 2 { return 4 } if row == 3 { return 8 } if row == 4 { return 16 } if row == 5 { return 32 } if row == 6 { return 64 } }
+        if ascii == 56 { if row == 0 || row == 3 || row == 6 { return 60 } if row == 1 || row == 2 || row == 4 || row == 5 { return 66 } }
+        if ascii == 57 { if row == 0 { return 60 } if row == 1 || row == 2 { return 66 } if row == 3 { return 62 } if row == 4 { return 2 } if row == 5 { return 4 } if row == 6 { return 56 } }
+    } else if ascii == 58 { // colon
+        if row == 2 || row == 5 { return 24 }
+    } else if ascii == 32 { return 0 }
+    return 0
+}
+
+pub fn (mut b SpriteBatcher) draw_char(ascii: i32, x: f32, y: f32, scale: f32, c: color::Color) {
+    b.draw_char_rgba(ascii, x, y, scale, c.r, c.g, c.b, c.a)
+}
+
+fn (mut b SpriteBatcher) draw_char_rgba(ascii: i32, x: f32, y: f32, scale: f32, cr: f32, cg: f32, cb: f32, ca: f32) {
+    let code = if ascii >= 97 && ascii <= 122 { ascii - 32 } else { ascii }
+    let mut row = 0
+    while row < 7 {
+        let bits = glyph_row(code, row)
+        let mut col = 0
+        while col < 8 {
+            if (bits & (128 >> col)) != 0 {
+                b.draw_rect_rgba(x + (col as f32) * scale, y + (row as f32) * scale, scale, scale, cr, cg, cb, ca)
+            }
+            col += 1
+        }
+        row += 1
+    }
+}
+
+pub fn (mut b SpriteBatcher) draw_text(view text: string, x: f32, y: f32, scale: f32, c: color::Color) {
+    let mut i = 0
+    while i < text.len {
+        b.draw_char_rgba(text[i] as i32, x + (i as f32) * 8.0 * scale, y, scale, c.r, c.g, c.b, c.a)
+        i += 1
+    }
+}
+
 pub struct Camera2D {
     pub position:        math::Vec2,
     pub viewport_width:  f32,

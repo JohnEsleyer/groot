@@ -423,6 +423,17 @@ impl ube::graphics::gpu::Host for HostState {
         self.abi_end(_t);
     }
 
+    fn upload_texture(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> u32 {
+        let _t = Instant::now();
+        let result = self.gpu.upload_texture_rgba(width, height, &rgba);
+        self.abi_end(_t);
+        result
+    }
+
+    fn bind_texture(&mut self, id: u32) {
+        self.gpu.bind_texture(id);
+    }
+
     fn draw_frame(&mut self, r: f64, g: f64, b: f64) {
         // present_frame resets abi counters itself; just forward
         self.present_frame(r, g, b);

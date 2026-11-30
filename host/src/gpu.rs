@@ -43,6 +43,14 @@ pub struct MeshData {
     pub index_count: u32,
 }
 
+pub struct TextureData {
+    pub texture: Texture,
+    pub view: TextureView,
+    pub bind_group: BindGroup,
+    pub width: u32,
+    pub height: u32,
+}
+
 pub struct InstanceBatch {
     pub mesh_id: u32,
     pub instance_count: u32,
@@ -69,6 +77,10 @@ pub struct GpuRenderer {
     pub vertex_count: u32,
     viewport_buffer: Option<Buffer>,
     bind_group: Option<BindGroup>,
+    texture_bind_group_layout: Option<BindGroupLayout>,
+    textures: HashMap<u32, TextureData>,
+    next_texture_id: u32,
+    active_texture_id: u32,
 
     // 3D Pipeline
     pipeline_3d: Option<RenderPipeline>,
@@ -126,6 +138,10 @@ impl GpuRenderer {
             vertex_count: 0,
             viewport_buffer: None,
             bind_group: None,
+            texture_bind_group_layout: None,
+            textures: HashMap::new(),
+            next_texture_id: 1,
+            active_texture_id: 0,
             pipeline_3d: None,
             camera_buffer_3d: None,
             light_buffer_3d: None,
@@ -208,6 +224,7 @@ impl GpuRenderer {
 
         self.create_msaa_framebuffer(width, height);
         self.create_depth_texture(width, height);
+        self.init_texture_pipeline();
         self.create_pipeline();
         self.create_pipeline_3d();
         self.update_viewport();
@@ -268,6 +285,8 @@ impl GpuRenderer {
                 r#"
                 struct Viewport { size: vec4<f32> };
                 @group(0) @binding(0) var<uniform> viewport: Viewport;
+                @group(1) @binding(0) var sprite_texture: texture_2d<f32>;
+                @group(1) @binding(1) var sprite_sampler: sampler;
 
                 struct VertexInput {
                     @location(0) position: vec2<f32>,
@@ -297,7 +316,7 @@ impl GpuRenderer {
 
                 @fragment
                 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-                    return in.color;
+                    return textureSample(sprite_texture, sprite_sampler, in.uv) * in.color;
                 }
             "#
                 .into(),
@@ -320,7 +339,7 @@ impl GpuRenderer {
 
         let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("Groot Pipeline Layout"),
-            bind_group_layouts: &[&viewport_layout],
+            bind_group_layouts: &[&viewport_layout, self.texture_bind_group_layout.as_ref().unwrap()],
             push_constant_ranges: &[],
         });
 
@@ -394,6 +413,108 @@ impl GpuRenderer {
         self.pipeline = Some(pipeline);
         self.viewport_buffer = Some(viewport_buffer);
         self.bind_group = Some(bind_group);
+    }
+
+    fn init_texture_pipeline(&mut self) {
+        let Some(device) = self.device.as_ref() else { return; };
+        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Groot Texture Bind Group Layout"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("Groot Nearest Sampler"),
+            address_mode_u: AddressMode::ClampToEdge,
+            address_mode_v: AddressMode::ClampToEdge,
+            mag_filter: FilterMode::Nearest,
+            min_filter: FilterMode::Nearest,
+            ..Default::default()
+        });
+        let texture = device.create_texture(&TextureDescriptor {
+            label: Some("Groot Default White Texture"),
+            size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        if let Some(queue) = self.queue.as_ref() {
+            queue.write_texture(
+                ImageCopyTexture { texture: &texture, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All },
+                &[255, 255, 255, 255],
+                ImageDataLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
+                Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            );
+        }
+        let view = texture.create_view(&TextureViewDescriptor::default());
+        let bind_group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Groot Default Texture Bind Group"),
+            layout: &layout,
+            entries: &[
+                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&view) },
+                BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&sampler) },
+            ],
+        });
+        self.textures.insert(0, TextureData { texture, view, bind_group, width: 1, height: 1 });
+        self.texture_bind_group_layout = Some(layout);
+    }
+
+    pub fn upload_texture_rgba(&mut self, width: u32, height: u32, data: &[u8]) -> u32 {
+        if width == 0 || height == 0 || data.len() != width as usize * height as usize * 4 { return 0; }
+        let (Some(device), Some(queue), Some(layout)) = (self.device.as_ref(), self.queue.as_ref(), self.texture_bind_group_layout.as_ref()) else { return 0; };
+        let texture = device.create_texture(&TextureDescriptor {
+            label: Some("Groot User RGBA Texture"),
+            size: Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8UnormSrgb,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            ImageCopyTexture { texture: &texture, mip_level: 0, origin: Origin3d::ZERO, aspect: TextureAspect::All },
+            data,
+            ImageDataLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+            Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        let view = texture.create_view(&TextureViewDescriptor::default());
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            label: Some("Groot Texture Sampler"), address_mode_u: AddressMode::ClampToEdge,
+            address_mode_v: AddressMode::ClampToEdge, mag_filter: FilterMode::Nearest,
+            min_filter: FilterMode::Nearest, ..Default::default()
+        });
+        let bind_group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Groot User Texture Bind Group"), layout,
+            entries: &[
+                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&view) },
+                BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&sampler) },
+            ],
+        });
+        let id = self.next_texture_id;
+        self.next_texture_id = self.next_texture_id.wrapping_add(1).max(1);
+        self.textures.insert(id, TextureData { texture, view, bind_group, width, height });
+        id
+    }
+
+    pub fn bind_texture(&mut self, id: u32) {
+        self.active_texture_id = if self.textures.contains_key(&id) { id } else { 0 };
     }
 
     fn create_pipeline_3d(&mut self) {
@@ -906,6 +1027,9 @@ impl GpuRenderer {
                 ) {
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, bind_group, &[]);
+                    if let Some(texture) = self.textures.get(&self.active_texture_id) {
+                        pass.set_bind_group(1, &texture.bind_group, &[]);
+                    }
                     pass.set_vertex_buffer(0, vb.slice(..));
                     pass.draw(0..vertex_count_2d, 0..1);
                     draw_calls += 1;

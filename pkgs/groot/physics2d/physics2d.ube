@@ -147,3 +147,95 @@ pub fn resolve(
     ay -= m.normal.y * m.depth
     return math::vec2(ax, ay)
 }
+
+// Simple cell-list broadphase. The current Ube slice ABI owns these buffers;
+// callers can scope the grid to a frame, but this is not an arena allocator.
+pub struct SpatialCell {
+    pub cell_x: i32,
+    pub cell_y: i32,
+    pub item_ids: []i32
+}
+
+pub struct SpatialHashGrid {
+    pub cell_size: f32,
+    pub cells: []SpatialCell
+}
+
+pub fn grid_new(cell_size: f32) -> SpatialHashGrid {
+    return SpatialHashGrid{ cell_size: if cell_size > 0.0 { cell_size } else { 1.0 }, cells: []SpatialCell{} }
+}
+
+fn grid_cell(v: f32, size: f32) -> i32 {
+    let q = v / size
+    let whole = q as i32
+    if q < (whole as f32) { return whole - 1 }
+    return whole
+}
+
+pub fn (mut g SpatialHashGrid) insert(id: i32, x: f32, y: f32, w: f32, h: f32) {
+    if w < 0.0 || h < 0.0 { return }
+    let min_x = grid_cell(x, g.cell_size)
+    let max_x = grid_cell(x + w, g.cell_size)
+    let min_y = grid_cell(y, g.cell_size)
+    let max_y = grid_cell(y + h, g.cell_size)
+    let mut cx = min_x
+    while cx <= max_x {
+        let mut cy = min_y
+        while cy <= max_y {
+            let mut i = 0
+            let mut found = false
+            while i < g.cells.len {
+                if g.cells[i].cell_x == cx && g.cells[i].cell_y == cy {
+                    g.cells[i].item_ids.push(id)
+                    found = true
+                    break
+                }
+                i += 1
+            }
+            if !found {
+                let mut ids = []i32{}
+                ids.push(id)
+                g.cells.push(SpatialCell{cell_x: cx, cell_y: cy, item_ids: move ids})
+            }
+            cy += 1
+        }
+        cx += 1
+    }
+}
+
+pub fn (view g SpatialHashGrid) query_aabb(x: f32, y: f32, w: f32, h: f32) -> []i32 {
+    let mut results = []i32{}
+    if w < 0.0 || h < 0.0 { return results }
+    let min_x = grid_cell(x, g.cell_size)
+    let max_x = grid_cell(x + w, g.cell_size)
+    let min_y = grid_cell(y, g.cell_size)
+    let max_y = grid_cell(y + h, g.cell_size)
+    let mut cx = min_x
+    while cx <= max_x {
+        let mut cy = min_y
+        while cy <= max_y {
+            let mut i = 0
+            while i < g.cells.len {
+                if g.cells[i].cell_x == cx && g.cells[i].cell_y == cy {
+                    let mut j = 0
+                    while j < g.cells[i].item_ids.len {
+                        let id = g.cells[i].item_ids[j]
+                        let mut exists = false
+                        let mut k = 0
+                        while k < results.len {
+                            if results[k] == id { exists = true break }
+                            k += 1
+                        }
+                        if !exists { results.push(id) }
+                        j += 1
+                    }
+                    break
+                }
+                i += 1
+            }
+            cy += 1
+        }
+        cx += 1
+    }
+    return results
+}

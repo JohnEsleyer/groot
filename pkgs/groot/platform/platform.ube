@@ -19,6 +19,11 @@ extern "ube:graphics/gpu@0.2.0" fn "set-vertices" host_gpu_set_vertices(
     len: i32
 )
 
+extern "ube:graphics/gpu@0.2.0" fn "upload-texture" host_gpu_upload_texture(
+    width: i32, height: i32, rgba_ptr: i32, rgba_len: i32
+) -> i32
+extern "ube:graphics/gpu@0.2.0" fn "bind-texture" host_gpu_bind_texture(id: i32)
+
 extern "ube:graphics/gpu@0.2.0" fn "draw-frame" host_gpu_draw(r: f64, g: f64, b: f64)
 
 extern "ube:graphics/input@0.2.0" fn "is-key-down" host_is_key_down(code: i32) -> bool
@@ -53,6 +58,16 @@ pub fn setup(width: i32, height: i32) {
 /// Upload a flat vertex buffer ([x, y, u, v, r, g, b, a] per vertex).
 pub fn submit(view vertices: []f32) {
     host_gpu_set_vertices(vertices.ptr, vertices.len)
+}
+
+/// Upload tightly packed RGBA8 pixels. Returns 0 if the host cannot create it.
+pub fn create_texture(width: i32, height: i32, view rgba: []u8) -> i32 {
+    return host_gpu_upload_texture(width, height, rgba.ptr, rgba.len)
+}
+
+/// Select the texture used by the next 2D draw frame. ID 0 is the white texture.
+pub fn bind_texture(id: i32) {
+    host_gpu_bind_texture(id)
 }
 
 /// Present one frame with the given clear color.

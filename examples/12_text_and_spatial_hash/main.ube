@@ -1,0 +1,45 @@
+package main
+
+import "github.com/JohnEsleyer/groot/render" as render
+import "github.com/JohnEsleyer/groot/physics2d" as physics2d
+import "github.com/JohnEsleyer/groot/platform" as platform
+import "github.com/JohnEsleyer/groot/input" as input
+import "github.com/JohnEsleyer/groot/color" as color
+
+fn main() {
+    platform::open_window(800, 600, "Groot — Text and Spatial Hash")
+    let mut mouse_x = 400.0
+    let mut mouse_y = 300.0
+    while true {
+        if platform::is_key_down(input::key_escape()) { break }
+        mouse_x = platform::mouse_x()
+        mouse_y = platform::mouse_y()
+        arena {
+            let mut grid = physics2d::grid_new(64.0)
+            grid.insert(1, 100.0, 100.0, 32.0, 32.0)
+            grid.insert(2, 200.0, 150.0, 32.0, 32.0)
+            grid.insert(3, 400.0, 300.0, 32.0, 32.0)
+            let nearby = grid.query_aabb(mouse_x - 32.0, mouse_y - 32.0, 64.0, 64.0)
+            let mut batch = render::batcher_new(256)
+            batch.draw_rect_rgba(100.0, 100.0, 32.0, 32.0, if contains_id(nearby, 1) { 0.2 } else { 0.1 }, if contains_id(nearby, 1) { 1.0 } else { 0.4 }, 0.8, 1.0)
+            batch.draw_rect_rgba(200.0, 150.0, 32.0, 32.0, if contains_id(nearby, 2) { 0.2 } else { 0.1 }, if contains_id(nearby, 2) { 1.0 } else { 0.4 }, 0.8, 1.0)
+            batch.draw_rect_rgba(400.0, 300.0, 32.0, 32.0, if contains_id(nearby, 3) { 0.2 } else { 0.1 }, if contains_id(nearby, 3) { 1.0 } else { 0.4 }, 0.8, 1.0)
+            batch.draw_text("GROOT ENGINE", 20.0, 20.0, 2.0, color_white())
+            batch.draw_text("SPATIAL GRID ACTIVE", 20.0, 42.0, 1.0, color_green())
+            batch.draw_rect_rgba(mouse_x - 32.0, mouse_y - 32.0, 64.0, 64.0, 1.0, 1.0, 0.0, 0.25)
+            platform::submit(batch.vertices)
+            platform::present(0.06, 0.06, 0.09)
+        }
+    }
+}
+
+fn color_white() -> color::Color { return color::white() }
+fn color_green() -> color::Color { return color::green() }
+fn contains_id(view ids: []i32, id: i32) -> bool {
+    let mut i = 0
+    while i < ids.len {
+        if ids[i] == id { return true }
+        i += 1
+    }
+    return false
+}
