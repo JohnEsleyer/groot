@@ -272,6 +272,82 @@ pub fn tan(x: f32) -> f32 {
     return sin(x) / c
 }
 
+// Scalar helpers shared by gameplay and HUD code.
+pub fn sqrt(x: f32) -> f32 {
+    return sqrt_f32(x)
+}
+
+pub fn abs(x: f32) -> f32 {
+    if x < 0.0 { return -x }
+    return x
+}
+
+pub fn min(a: f32, b: f32) -> f32 {
+    if a < b { return a }
+    return b
+}
+
+pub fn max(a: f32, b: f32) -> f32 {
+    if a > b { return a }
+    return b
+}
+
+pub fn clamp(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    return x
+}
+
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    return a + (b - a) * t
+}
+
+pub fn sign(x: f32) -> f32 {
+    if x > 0.0 { return 1.0 }
+    if x < 0.0 { return -1.0 }
+    return 0.0
+}
+
+// Axis-aligned rotations, column-major to match mat4_mul.
+pub fn mat4_rotate_x(rad: f32) -> Mat4 {
+    let c = cos(rad)
+    let s = sin(rad)
+    return Mat4{
+        m: [16]f32{
+            1.0, 0.0, 0.0, 0.0,
+            0.0,   c,   s, 0.0,
+            0.0,  -s,   c, 0.0,
+            0.0, 0.0, 0.0, 1.0
+        }
+    }
+}
+
+pub fn mat4_rotate_y(rad: f32) -> Mat4 {
+    let c = cos(rad)
+    let s = sin(rad)
+    return Mat4{
+        m: [16]f32{
+              c, 0.0,  -s, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+              s, 0.0,   c, 0.0,
+            0.0, 0.0, 0.0, 1.0
+        }
+    }
+}
+
+pub fn mat4_rotate_z(rad: f32) -> Mat4 {
+    let c = cos(rad)
+    let s = sin(rad)
+    return Mat4{
+        m: [16]f32{
+              c,   s, 0.0, 0.0,
+             -s,   c, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0
+        }
+    }
+}
+
 // Perspective projection matching WebGPU clip space [0, 1]
 pub fn mat4_perspective(fov_rad: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     let f = 1.0 / tan(fov_rad * 0.5)
@@ -427,6 +503,55 @@ pub struct AABB3D {
 
 pub fn aabb3d(min: Vec3, max: Vec3) -> AABB3D {
     return AABB3D{ min: move min, max: move max }
+}
+
+pub fn quat_mul(a: Quat, b: Quat) -> Quat {
+    return Quat{
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    }
+}
+
+// Compose XYZ Euler degrees exactly like Macaron's rot: [rx, ry, rz].
+pub fn quat_from_euler_deg(rx: f32, ry: f32, rz: f32) -> Quat {
+    let deg2rad: f32 = 0.0174532925
+    let qx = quat_from_axis_angle(vec3(1.0, 0.0, 0.0), rx * deg2rad)
+    let qy = quat_from_axis_angle(vec3(0.0, 1.0, 0.0), ry * deg2rad)
+    let qz = quat_from_axis_angle(vec3(0.0, 0.0, 1.0), rz * deg2rad)
+    return quat_mul(qz, quat_mul(qy, qx))
+}
+
+// Scale -> Rotate -> Translate, matching Macaron's GetLocalMatrix().
+pub fn mat4_from_trs(pos: Vec3, rot: Quat, scale: Vec3) -> Mat4 {
+    let t = mat4_translate(pos.x, pos.y, pos.z)
+    let r = rot.to_mat4()
+    let s = mat4_scale(scale.x, scale.y, scale.z)
+    return mat4_mul(t, mat4_mul(r, s))
+}
+
+// Arvo's method: transform center and half-extents for cheap frustum culling.
+pub fn aabb3d_transform(view box: AABB3D, view m: Mat4) -> AABB3D {
+    let cx = (box.min.x + box.max.x) * 0.5
+    let cy = (box.min.y + box.max.y) * 0.5
+    let cz = (box.min.z + box.max.z) * 0.5
+    let ex = (box.max.x - box.min.x) * 0.5
+    let ey = (box.max.y - box.min.y) * 0.5
+    let ez = (box.max.z - box.min.z) * 0.5
+
+    let wcx = m.m[0]*cx + m.m[4]*cy + m.m[8]*cz + m.m[12]
+    let wcy = m.m[1]*cx + m.m[5]*cy + m.m[9]*cz + m.m[13]
+    let wcz = m.m[2]*cx + m.m[6]*cy + m.m[10]*cz + m.m[14]
+
+    let wex = abs(m.m[0])*ex + abs(m.m[4])*ey + abs(m.m[8])*ez
+    let wey = abs(m.m[1])*ex + abs(m.m[5])*ey + abs(m.m[9])*ez
+    let wez = abs(m.m[2])*ex + abs(m.m[6])*ey + abs(m.m[10])*ez
+
+    return AABB3D{
+        min: vec3(wcx - wex, wcy - wey, wcz - wez),
+        max: vec3(wcx + wex, wcy + wey, wcz + wez)
+    }
 }
 
 pub fn (f Frustum) intersects_aabb(box: AABB3D) -> bool {

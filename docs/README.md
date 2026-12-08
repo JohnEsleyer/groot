@@ -17,6 +17,7 @@ Welcome to the **Groot Engine (Ube Edition)** documentation. Groot is a zero-GC,
 - [Generational ECS & Entity Management](guides/03-generational-ecs.md) — Structuring game state with zero-GC entity pools and handles.
 - [Physics & Collision Detection](guides/04-physics2d.md) — AABB overlaps, MTV manifolds, and raycasting.
 - [Camera & Viewport Coordinates](guides/05-camera-and-viewports.md) — World-to-screen transforms, pan, zoom, and projections.
+- [3D Models, PBR Materials & Animation](guides/06-3d-models-and-animation.md) — Loading Macaron `.glb` assets, skinned animation, textures, node matrices, and hot reload.
 
 ---
 
@@ -33,3 +34,4 @@ Welcome to the **Groot Engine (Ube Edition)** documentation. Groot is a zero-GC,
 | `pkgs/groot/input` | Keyboard and mouse event tracking | *pure computation* |
 | `pkgs/groot/assets` | Texture atlas slicing and sprite regions | *pure computation* |
 | `pkgs/groot/platform` | Direct WASI 0.2 `ube:graphics` foreign imports | `ube:graphics/gpu`, `ube:graphics/window` |
+| `pkgs/groot/platform3d` | 3D meshes, cameras, PBR materials, GLB models & animation | `ube:graphics/gpu3d`, `ube:graphics/assets3d` |

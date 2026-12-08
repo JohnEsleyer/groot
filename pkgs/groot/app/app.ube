@@ -75,7 +75,7 @@ pub fn (mut app App) tick(now_nanos: i64) {
 }
 
 pub fn (mut app App) draw_rect(x: f32, y: f32, w: f32, h: f32, c: color::Color) {
-    app.batcher.draw_rect(x, y, w, h, move c)
+    app.batcher.draw_rect(x, y, w, h, c)
 }
 
 pub fn (mut app App) draw_rect_xywh(x: f32, y: f32, w: f32, h: f32) {

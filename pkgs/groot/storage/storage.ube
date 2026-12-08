@@ -1,0 +1,67 @@
+package storage
+
+extern "ube:graphics/storage@0.2.0" fn "save-bytes" host_save(ptr: i32, len: i32, data_ptr: i32, data_len: i32, atomic: bool, backup: bool) -> bool
+extern "ube:graphics/storage@0.2.0" fn "exists" host_exists(ptr: i32, len: i32) -> bool
+extern "ube:graphics/storage@0.2.0" fn "delete" host_delete(ptr: i32, len: i32) -> bool
+extern "ube:graphics/storage@0.2.0" fn "flush" host_flush() -> bool
+extern "ube:graphics/storage@0.2.0" fn "load-open" host_load_open(ptr: i32, len: i32) -> i32
+extern "ube:graphics/storage@0.2.0" fn "load-word" host_load_word(idx: i32) -> i64
+extern "ube:graphics/storage@0.2.0" fn "load-close" host_load_close()
+extern "ube:graphics/storage@0.2.0" fn "list-open" host_list_open(ptr: i32, len: i32) -> i32
+extern "ube:graphics/storage@0.2.0" fn "list-key-len" host_list_key_len(idx: i32) -> i32
+extern "ube:graphics/storage@0.2.0" fn "list-key-word" host_list_key_word(idx: i32, word_idx: i32) -> i64
+extern "ube:graphics/storage@0.2.0" fn "list-close" host_list_close()
+
+pub struct BytesResult { pub found: bool, pub data: []u8 }
+
+pub fn save_bytes(view key: string, data: []u8) -> bool {
+    return host_save(key.ptr, key.len, data.ptr, data.len, true, false)
+}
+pub fn save_bytes_with(view key: string, data: []u8, atomic: bool, backup: bool) -> bool {
+    return host_save(key.ptr, key.len, data.ptr, data.len, atomic, backup)
+}
+pub fn exists(view key: string) -> bool { return host_exists(key.ptr, key.len) }
+pub fn delete(view key: string) -> bool { return host_delete(key.ptr, key.len) }
+pub fn flush() -> bool { return host_flush() }
+
+pub fn load_bytes(view key: string) -> BytesResult {
+    let len = host_load_open(key.ptr, key.len)
+    if len < 0 { return BytesResult{ found: false, data: []u8{} } }
+    let mut data = []u8{}
+    let mut i = 0
+    while i < len {
+        let word = host_load_word(i / 8)
+        let mut j = 0
+        while j < 8 && i + j < len {
+            data.push(((word >> ((j * 8) as i64)) & 255) as u8)
+            j += 1
+        }
+        i += 8
+    }
+    host_load_close()
+    return BytesResult{ found: true, data: move data }
+}
+
+pub fn list_keys(view prefix: string) -> []string {
+    let count = host_list_open(prefix.ptr, prefix.len)
+    let mut keys = []string{}
+    let mut idx = 0
+    while idx < count {
+        let len = host_list_key_len(idx)
+        let mut sb = StringBuilder.new(len + 1)
+        let mut i = 0
+        while i < len {
+            let word = host_list_key_word(idx, i / 8)
+            let mut j = 0
+            while j < 8 && i + j < len {
+                sb.append_char(((word >> ((j * 8) as i64)) & 255) as i32)
+                j += 1
+            }
+            i += 8
+        }
+        keys.push(sb.to_string())
+        idx += 1
+    }
+    host_list_close()
+    return keys
+}

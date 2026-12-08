@@ -55,7 +55,7 @@ fn (mut b SpriteBatcher) push_vertex(x: f32, y: f32, u: f32, v: f32, r: f32, g: 
 pub fn (mut b SpriteBatcher) draw_quad(
     x: f32, y: f32, w: f32, h: f32,
     u0: f32, v0: f32, u1: f32, v1: f32,
-    c: color::Color
+    view c: color::Color
 ) {
     let x1 = x
     let y1 = y
@@ -73,12 +73,12 @@ pub fn (mut b SpriteBatcher) draw_quad(
     b.push_vertex(x2, y2, u1, v1, c.r, c.g, c.b, c.a)
 }
 
-pub fn (mut b SpriteBatcher) draw_rect(x: f32, y: f32, w: f32, h: f32, c: color::Color) {
-    b.draw_quad(x, y, w, h, 0.0, 0.0, 1.0, 1.0, move c)
+pub fn (mut b SpriteBatcher) draw_rect(x: f32, y: f32, w: f32, h: f32, view c: color::Color) {
+    b.draw_quad(x, y, w, h, 0.0, 0.0, 1.0, 1.0, c)
 }
 
-pub fn (mut b SpriteBatcher) draw_rect_struct(view r: math::Rect, c: color::Color) {
-    b.draw_quad(r.x, r.y, r.w, r.h, 0.0, 0.0, 1.0, 1.0, move c)
+pub fn (mut b SpriteBatcher) draw_rect_struct(view r: math::Rect, view c: color::Color) {
+    b.draw_quad(r.x, r.y, r.w, r.h, 0.0, 0.0, 1.0, 1.0, c)
 }
 
 pub fn (mut b SpriteBatcher) draw_rect_rgba(
@@ -86,7 +86,7 @@ pub fn (mut b SpriteBatcher) draw_rect_rgba(
     cr: f32, cg: f32, cb: f32, ca: f32
 ) {
     let c = color::rgba(cr, cg, cb, ca)
-    b.draw_quad(x, y, w, h, 0.0, 0.0, 1.0, 1.0, move c)
+    b.draw_quad(x, y, w, h, 0.0, 0.0, 1.0, 1.0, c)
 }
 
 // Compact embedded 8x8 debug font. Unsupported characters render as blank.
@@ -142,6 +142,64 @@ fn glyph_row(ascii: i32, row: i32) -> i32 {
         if row == 2 || row == 3 { return 36 }
         if row == 4 || row == 5 { return 24 }
         if row == 6 { return 8 }
+    } else if ascii == 74 { // J
+        if row == 0 { return 30 } if row >= 1 && row <= 4 { return 4 }
+        if row == 5 { return 68 } if row == 6 { return 56 }
+    } else if ascii == 75 { // K
+        if row == 0 || row == 6 { return 66 } if row == 1 || row == 5 { return 68 }
+        if row == 2 || row == 4 { return 72 } if row == 3 { return 112 }
+    } else if ascii == 77 { // M
+        if row == 0 || row == 4 || row == 5 || row == 6 { return 66 }
+        if row == 1 { return 102 } if row == 2 { return 90 } if row == 3 { return 66 }
+    } else if ascii == 81 { // Q
+        if row == 0 { return 60 } if row >= 1 && row <= 3 { return 66 }
+        if row == 4 { return 74 } if row == 5 { return 68 } if row == 6 { return 58 }
+    } else if ascii == 85 { // U
+        if row >= 0 && row <= 5 { return 66 } if row == 6 { return 60 }
+    } else if ascii == 87 { // W
+        if row >= 0 && row <= 2 || row == 6 { return 66 }
+        if row == 3 || row == 4 { return 90 } if row == 5 { return 102 }
+    } else if ascii == 88 { // X
+        if row == 0 || row == 6 { return 66 } if row == 1 || row == 5 { return 36 }
+        if row == 2 || row == 4 || row == 3 { return 24 }
+    } else if ascii == 89 { // Y
+        if row == 0 || row == 1 { return 66 } if row == 2 { return 36 }
+        if row >= 3 && row <= 6 { return 24 }
+    } else if ascii == 90 { // Z
+        if row == 0 || row == 6 { return 126 } if row == 1 { return 4 }
+        if row == 2 { return 8 } if row == 3 { return 16 } if row == 4 { return 32 } if row == 5 { return 64 }
+    } else if ascii == 46 { // .
+        if row == 5 || row == 6 { return 24 }
+    } else if ascii == 44 { // ,
+        if row == 5 { return 24 } if row == 6 { return 16 }
+    } else if ascii == 45 { // -
+        if row == 3 { return 60 }
+    } else if ascii == 43 { // +
+        if row == 1 || row == 2 || row == 4 || row == 5 { return 16 } if row == 3 { return 124 }
+    } else if ascii == 47 { // /
+        if row == 0 { return 2 } if row == 1 { return 4 } if row == 2 { return 8 }
+        if row == 3 { return 16 } if row == 4 { return 32 } if row == 5 { return 64 }
+    } else if ascii == 37 { // %
+        if row == 0 { return 98 } if row == 1 { return 100 } if row == 2 { return 8 }
+        if row == 3 { return 16 } if row == 4 { return 38 } if row == 5 { return 70 }
+    } else if ascii == 40 { // (
+        if row == 0 || row == 6 { return 8 } if row == 1 || row == 5 { return 16 }
+        if row >= 2 && row <= 4 { return 32 }
+    } else if ascii == 41 { // )
+        if row == 0 || row == 6 { return 32 } if row == 1 || row == 5 { return 16 }
+        if row >= 2 && row <= 4 { return 8 }
+    } else if ascii == 91 { // [
+        if row == 0 || row == 6 { return 56 } if row >= 1 && row <= 5 { return 32 }
+    } else if ascii == 93 { // ]
+        if row == 0 || row == 6 { return 56 } if row >= 1 && row <= 5 { return 8 }
+    } else if ascii == 33 { // !
+        if row >= 0 && row <= 3 { return 16 } if row == 5 || row == 6 { return 16 }
+    } else if ascii == 61 { // =
+        if row == 2 || row == 4 { return 60 }
+    } else if ascii == 62 { // >
+        if row == 1 || row == 5 { return 32 } if row == 2 || row == 4 { return 16 } if row == 3 { return 8 }
+    } else if ascii == 60 { // <
+        if row == 1 || row == 5 { return 8 } if row == 2 || row == 4 { return 16 } if row == 3 { return 32 }
     } else if ascii >= 48 && ascii <= 57 { // digits
         if ascii == 48 { if row == 0 || row == 6 { return 60 } if row >= 1 && row <= 5 { return 66 } }
         if ascii == 49 { if row == 0 { return 24 } if row >= 1 && row <= 5 { return 8 } if row == 6 { return 62 } }
@@ -159,7 +217,7 @@ fn glyph_row(ascii: i32, row: i32) -> i32 {
     return 0
 }
 
-pub fn (mut b SpriteBatcher) draw_char(ascii: i32, x: f32, y: f32, scale: f32, c: color::Color) {
+pub fn (mut b SpriteBatcher) draw_char(ascii: i32, x: f32, y: f32, scale: f32, view c: color::Color) {
     b.draw_char_rgba(ascii, x, y, scale, c.r, c.g, c.b, c.a)
 }
 
@@ -179,7 +237,7 @@ fn (mut b SpriteBatcher) draw_char_rgba(ascii: i32, x: f32, y: f32, scale: f32, 
     }
 }
 
-pub fn (mut b SpriteBatcher) draw_text(view text: string, x: f32, y: f32, scale: f32, c: color::Color) {
+pub fn (mut b SpriteBatcher) draw_text(view text: string, x: f32, y: f32, scale: f32, view c: color::Color) {
     let mut i = 0
     while i < text.len {
         b.draw_char_rgba(text[i] as i32, x + (i as f32) * 8.0 * scale, y, scale, c.r, c.g, c.b, c.a)
@@ -219,5 +277,94 @@ pub fn (c Camera2D) screen_to_world(screen_pos: math::Vec2) -> math::Vec2 {
     return math::Vec2{
         x: (screen_pos.x - half_w) / z + c.position.x,
         y: (screen_pos.y - half_h) / z + c.position.y
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2D vector primitives. These all emit triangles into the same sprite batch,
+// so they render in the host's 2D overlay pass with alpha blending.
+// ---------------------------------------------------------------------------
+
+pub fn (mut b SpriteBatcher) draw_triangle_rgba(
+    x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32,
+    r: f32, g: f32, bl: f32, a: f32
+) {
+    b.push_vertex(x0, y0, 0.0, 0.0, r, g, bl, a)
+    b.push_vertex(x1, y1, 1.0, 0.0, r, g, bl, a)
+    b.push_vertex(x2, y2, 0.5, 1.0, r, g, bl, a)
+}
+
+pub fn (mut b SpriteBatcher) draw_line(
+    x0: f32, y0: f32, x1: f32, y1: f32, thickness: f32, view c: color::Color
+) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let len = math::sqrt(dx * dx + dy * dy)
+    if len < 0.001 { return }
+    let nx = (-dy / len) * (thickness * 0.5)
+    let ny = (dx / len) * (thickness * 0.5)
+
+    let ax = x0 + nx
+    let ay = y0 + ny
+    let bx = x0 - nx
+    let by = y0 - ny
+    let cx = x1 - nx
+    let cy = y1 - ny
+    let dxp = x1 + nx
+    let dyp = y1 + ny
+
+    b.draw_triangle_rgba(ax, ay, bx, by, cx, cy, c.r, c.g, c.b, c.a)
+    b.draw_triangle_rgba(ax, ay, cx, cy, dxp, dyp, c.r, c.g, c.b, c.a)
+}
+
+pub fn (mut b SpriteBatcher) draw_rect_outline(
+    x: f32, y: f32, w: f32, h: f32, thickness: f32, view c: color::Color
+) {
+    let cr = c.r
+    let cg = c.g
+    let cb = c.b
+    let ca = c.a
+    b.draw_rect_rgba(x, y, w, thickness, cr, cg, cb, ca)
+    b.draw_rect_rgba(x, y + h - thickness, w, thickness, cr, cg, cb, ca)
+    b.draw_rect_rgba(x, y, thickness, h, cr, cg, cb, ca)
+    b.draw_rect_rgba(x + w - thickness, y, thickness, h, cr, cg, cb, ca)
+}
+
+pub fn (mut b SpriteBatcher) draw_circle_filled(
+    cx: f32, cy: f32, radius: f32, segments: i32, view c: color::Color
+) {
+    let two_pi: f32 = 6.2831853
+    let cr = c.r
+    let cg = c.g
+    let cb = c.b
+    let ca = c.a
+    let mut i = 0
+    while i < segments {
+        let a0 = ((i as f32) / (segments as f32)) * two_pi
+        let a1 = (((i + 1) as f32) / (segments as f32)) * two_pi
+        let x0 = cx + math::cos(a0) * radius
+        let y0 = cy + math::sin(a0) * radius
+        let x1 = cx + math::cos(a1) * radius
+        let y1 = cy + math::sin(a1) * radius
+        b.draw_triangle_rgba(cx, cy, x0, y0, x1, y1, cr, cg, cb, ca)
+        i += 1
+    }
+}
+
+pub fn (mut b SpriteBatcher) draw_arc(
+    cx: f32, cy: f32, radius: f32,
+    start_rad: f32, end_rad: f32, segments: i32, thickness: f32, view c: color::Color
+) {
+    let span = end_rad - start_rad
+    let mut i = 0
+    while i < segments {
+        let a0 = start_rad + ((i as f32) / (segments as f32)) * span
+        let a1 = start_rad + (((i + 1) as f32) / (segments as f32)) * span
+        let x0 = cx + math::cos(a0) * radius
+        let y0 = cy + math::sin(a0) * radius
+        let x1 = cx + math::cos(a1) * radius
+        let y1 = cy + math::sin(a1) * radius
+        b.draw_line(x0, y0, x1, y1, thickness, color::rgba(c.r, c.g, c.b, c.a))
+        i += 1
     }
 }

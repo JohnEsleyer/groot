@@ -17,3 +17,9 @@ codebase.txt
 # WebAssembly
 *.wasm
 _docs/
+
+# Standalone projects (not part of the engine repo)
+/_driving-sim/
+
+prompt.txt
+/_site/

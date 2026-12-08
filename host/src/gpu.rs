@@ -37,10 +37,23 @@ struct Light3DUniform {
     color: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Material3DUniform {
+    roughness: f32,
+    metallic: f32,
+    double_sided: f32,
+    _pad: f32,
+}
+
+/// Dynamic-offset alignment guaranteed by wgpu for uniform buffers.
+const MATERIAL_ALIGN: u64 = 256;
+
 pub struct MeshData {
     pub vertex_buffer: Buffer,
     pub index_buffer: Buffer,
     pub index_count: u32,
+    pub vertex_capacity: usize,
 }
 
 pub struct TextureData {
@@ -55,6 +68,9 @@ pub struct InstanceBatch {
     pub mesh_id: u32,
     pub instance_count: u32,
     pub byte_offset: BufferAddress,
+    pub texture_id: u32,
+    pub material_offset: u32,
+    pub double_sided: bool,
 }
 
 pub struct GpuRenderer {
@@ -84,9 +100,18 @@ pub struct GpuRenderer {
 
     // 3D Pipeline
     pipeline_3d: Option<RenderPipeline>,
+    pipeline_3d_twosided: Option<RenderPipeline>,
     camera_buffer_3d: Option<Buffer>,
     light_buffer_3d: Option<Buffer>,
+    material_buffer_3d: Option<Buffer>,
+    material_buffer_capacity: usize,
+    bind_group_layout_3d: Option<BindGroupLayout>,
     bind_group_3d: Option<BindGroup>,
+    material_staging_3d: Vec<Material3DUniform>,
+    current_texture_id_3d: u32,
+    current_roughness_3d: f32,
+    current_metallic_3d: f32,
+    current_double_sided_3d: bool,
     meshes: HashMap<u32, MeshData>,
     next_mesh_id: u32,
 
@@ -143,9 +168,18 @@ impl GpuRenderer {
             next_texture_id: 1,
             active_texture_id: 0,
             pipeline_3d: None,
+            pipeline_3d_twosided: None,
             camera_buffer_3d: None,
             light_buffer_3d: None,
+            material_buffer_3d: None,
+            material_buffer_capacity: 0,
+            bind_group_layout_3d: None,
             bind_group_3d: None,
+            material_staging_3d: Vec::new(),
+            current_texture_id_3d: 0,
+            current_roughness_3d: 0.5,
+            current_metallic_3d: 0.0,
+            current_double_sided_3d: false,
             meshes: HashMap::new(),
             next_mesh_id: 1,
             instance_buffer_3d: None,
@@ -533,9 +567,18 @@ impl GpuRenderer {
                     direction: vec4<f32>,
                     color: vec4<f32>,
                 };
+                struct MaterialUniform {
+                    roughness: f32,
+                    metallic: f32,
+                    double_sided: f32,
+                    _pad: f32,
+                };
 
                 @group(0) @binding(0) var<uniform> camera: CameraUniform;
                 @group(0) @binding(1) var<uniform> light: LightUniform;
+                @group(0) @binding(2) var<uniform> material: MaterialUniform;
+                @group(1) @binding(0) var albedo_tex: texture_2d<f32>;
+                @group(1) @binding(1) var albedo_sampler: sampler;
 
                 struct VertexInput {
                     @location(0) position: vec3<f32>,
@@ -556,6 +599,7 @@ impl GpuRenderer {
                     @location(0) world_normal: vec3<f32>,
                     @location(1) uv: vec2<f32>,
                     @location(2) tint: vec4<f32>,
+                    @location(3) world_pos: vec3<f32>,
                 };
 
                 @vertex
@@ -572,22 +616,44 @@ impl GpuRenderer {
                     out.world_normal = normalize((model * vec4<f32>(vertex.normal, 0.0)).xyz);
                     out.uv = vertex.uv;
                     out.tint = instance.tint_color;
+                    out.world_pos = world_pos.xyz;
                     return out;
                 }
 
                 @fragment
-                fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-                    let light_dir = normalize(-light.direction.xyz);
-                    let diff = max(dot(in.world_normal, light_dir), 0.0);
-                    let ambient = 0.22;
-                    let final_light = in.tint.rgb * (ambient + diff * 0.78 * light.color.rgb);
-                    return vec4<f32>(final_light, in.tint.a);
+                fn fs_main(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
+                    let texel = textureSample(albedo_tex, albedo_sampler, in.uv);
+                    let base = texel * in.tint;
+
+                    var n = normalize(in.world_normal);
+                    if (!is_front && material.double_sided > 0.5) {
+                        n = -n;
+                    }
+
+                    let l = normalize(-light.direction.xyz);
+                    let v = normalize(camera.camera_pos.xyz - in.world_pos);
+                    let h = normalize(l + v);
+
+                    let ndotl = max(dot(n, l), 0.0);
+                    let ndoth = max(dot(n, h), 0.0);
+
+                    let shininess = mix(128.0, 4.0, clamp(material.roughness, 0.04, 1.0));
+                    let spec_strength = mix(0.08, 0.85, clamp(material.metallic, 0.0, 1.0));
+                    let spec = pow(ndoth, shininess) * spec_strength * step(0.0, ndotl);
+
+                    // Hemisphere fill matching Macaron's studio lighting.
+                    let hemi = mix(0.16, 0.30, n.y * 0.5 + 0.5);
+                    let diffuse_color = base.rgb * (hemi + ndotl * 0.78 * light.color.rgb);
+                    let spec_color = mix(vec3<f32>(1.0), base.rgb, material.metallic) * spec * light.color.rgb;
+
+                    return vec4<f32>(diffuse_color + spec_color, base.a);
                 }
             "#
                 .into(),
             ),
         });
 
+        let material_min = std::num::NonZeroU64::new(std::mem::size_of::<Material3DUniform>() as u64);
         let bind_group_layout_3d = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("Groot 3D Bind Group Layout"),
             entries: &[
@@ -611,12 +677,25 @@ impl GpuRenderer {
                     },
                     count: None,
                 },
+                BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: material_min,
+                    },
+                    count: None,
+                },
             ],
         });
 
         let layout_3d = device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: Some("Groot 3D Pipeline Layout"),
-            bind_group_layouts: &[&bind_group_layout_3d],
+            bind_group_layouts: &[
+                &bind_group_layout_3d,
+                self.texture_bind_group_layout.as_ref().unwrap(),
+            ],
             push_constant_ranges: &[],
         });
 
@@ -648,7 +727,7 @@ impl GpuRenderer {
             vertex: VertexState {
                 module: &shader_3d,
                 entry_point: "vs_main",
-                buffers: &[vertex_layout_3d, instance_layout_3d],
+                buffers: &[vertex_layout_3d.clone(), instance_layout_3d.clone()],
             },
             fragment: Some(FragmentState {
                 module: &shader_3d,
@@ -664,6 +743,46 @@ impl GpuRenderer {
                 strip_index_format: None,
                 front_face: FrontFace::Ccw,
                 cull_mode: Some(Face::Back),
+                polygon_mode: PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: CompareFunction::Less,
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState {
+                count: SAMPLE_COUNT,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+        });
+        let pipeline_3d_twosided = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Groot 3D Double-Sided Render Pipeline"),
+            layout: Some(&layout_3d),
+            vertex: VertexState {
+                module: &shader_3d,
+                entry_point: "vs_main",
+                buffers: &[vertex_layout_3d, instance_layout_3d],
+            },
+            fragment: Some(FragmentState {
+                module: &shader_3d,
+                entry_point: "fs_main",
+                targets: &[Some(ColorTargetState {
+                    format: config.format,
+                    blend: Some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: FrontFace::Ccw,
+                cull_mode: None,
                 polygon_mode: PolygonMode::Fill,
                 unclipped_depth: false,
                 conservative: false,
@@ -708,6 +827,13 @@ impl GpuRenderer {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         });
 
+        // One material slot per batch, addressed via a dynamic uniform offset.
+        let material_buffer_3d = device.create_buffer(&BufferDescriptor {
+            label: Some("Groot 3D Material Uniforms"),
+            size: MATERIAL_ALIGN,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let bind_group_3d = device.create_bind_group(&BindGroupDescriptor {
             label: Some("Groot 3D Bind Group"),
             layout: &bind_group_layout_3d,
@@ -720,12 +846,24 @@ impl GpuRenderer {
                     binding: 1,
                     resource: light_buffer_3d.as_entire_binding(),
                 },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::Buffer(BufferBinding {
+                        buffer: &material_buffer_3d,
+                        offset: 0,
+                        size: std::num::NonZeroU64::new(MATERIAL_ALIGN),
+                    }),
+                },
             ],
         });
 
         self.pipeline_3d = Some(pipeline_3d);
+        self.pipeline_3d_twosided = Some(pipeline_3d_twosided);
         self.camera_buffer_3d = Some(camera_buffer_3d);
         self.light_buffer_3d = Some(light_buffer_3d);
+        self.material_buffer_3d = Some(material_buffer_3d);
+        self.material_buffer_capacity = 1;
+        self.bind_group_layout_3d = Some(bind_group_layout_3d);
         self.bind_group_3d = Some(bind_group_3d);
     }
 
@@ -819,6 +957,7 @@ impl GpuRenderer {
                 vertex_buffer,
                 index_buffer,
                 index_count: indices.len() as u32,
+                vertex_capacity: vertices.len() * std::mem::size_of::<f32>(),
             },
         );
 
@@ -826,8 +965,76 @@ impl GpuRenderer {
         id
     }
 
+    /// Upload a mesh whose vertex buffer can be rewritten later (CPU skinning).
+    pub fn upload_mesh_dynamic(&mut self, vertices: &[f32], indices: &[u32]) -> u32 {
+        let Some(device) = self.device.as_ref() else {
+            return 0;
+        };
+        let byte_len = vertices.len() * std::mem::size_of::<f32>();
+        let cap = byte_len.max(64).next_power_of_two();
+        let vertex_buffer = device.create_buffer(&BufferDescriptor {
+            label: Some("Groot 3D Dynamic Mesh Vertex Buffer"),
+            size: cap as u64,
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if let (Some(queue), Some(buf)) = (self.queue.as_ref(), Some(&vertex_buffer)) {
+            if !vertices.is_empty() {
+                queue.write_buffer(buf, 0, bytemuck::cast_slice(vertices));
+            }
+        }
+        let index_buffer = device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("Groot 3D Dynamic Mesh Index Buffer"),
+            contents: bytemuck::cast_slice(indices),
+            usage: BufferUsages::INDEX,
+        });
+        let id = self.next_mesh_id;
+        self.next_mesh_id += 1;
+        self.meshes.insert(
+            id,
+            MeshData {
+                vertex_buffer,
+                index_buffer,
+                index_count: indices.len() as u32,
+                vertex_capacity: cap,
+            },
+        );
+        self.frame_stats.mesh_uploads += 1;
+        id
+    }
+
+    /// Rewrite a dynamic mesh's vertices. Grows the buffer when needed.
+    pub fn update_mesh_vertices(&mut self, id: u32, vertices: &[f32]) {
+        let byte_len = vertices.len() * std::mem::size_of::<f32>();
+        let (Some(device), Some(queue)) = (self.device.as_ref(), self.queue.as_ref()) else {
+            return;
+        };
+        let Some(mesh) = self.meshes.get_mut(&id) else {
+            return;
+        };
+        if byte_len > mesh.vertex_capacity {
+            let cap = byte_len.max(64).next_power_of_two();
+            mesh.vertex_buffer = device.create_buffer(&BufferDescriptor {
+                label: Some("Groot 3D Dynamic Mesh Vertex Buffer"),
+                size: cap as u64,
+                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            mesh.vertex_capacity = cap;
+        }
+        queue.write_buffer(&mesh.vertex_buffer, 0, bytemuck::cast_slice(vertices));
+    }
+
     pub fn destroy_mesh(&mut self, id: u32) {
         self.meshes.remove(&id);
+    }
+
+    /// Set the material state applied to subsequent `draw_instances_3d` calls.
+    pub fn set_material_3d(&mut self, texture_id: u32, roughness: f32, metallic: f32, double_sided: bool) {
+        self.current_texture_id_3d = if self.textures.contains_key(&texture_id) { texture_id } else { 0 };
+        self.current_roughness_3d = roughness.clamp(0.0, 1.0);
+        self.current_metallic_3d = metallic.clamp(0.0, 1.0);
+        self.current_double_sided_3d = double_sided;
     }
 
     pub fn set_camera_3d(&mut self, view_proj: &[f32], eye_pos: &[f32]) {
@@ -885,10 +1092,21 @@ impl GpuRenderer {
             return;
         };
 
+        let material_index = self.material_staging_3d.len() as u32;
+        self.material_staging_3d.push(Material3DUniform {
+            roughness: self.current_roughness_3d,
+            metallic: self.current_metallic_3d,
+            double_sided: if self.current_double_sided_3d { 1.0 } else { 0.0 },
+            _pad: 0.0,
+        });
+
         self.pending_draws_3d.push(InstanceBatch {
             mesh_id,
             instance_count,
             byte_offset: start_offset,
+            texture_id: self.current_texture_id_3d,
+            material_offset: material_index * MATERIAL_ALIGN as u32,
+            double_sided: self.current_double_sided_3d,
         });
     }
 
@@ -956,6 +1174,50 @@ impl GpuRenderer {
                 queue.write_buffer(buf, 0, bytemuck::cast_slice(&self.instance_data_staging));
             }
         }
+
+        // Upload per-batch material uniforms (dynamic-offset slots).
+        if !self.material_staging_3d.is_empty() {
+            let needed_slots = self.material_staging_3d.len();
+            let bytes_needed = needed_slots * MATERIAL_ALIGN as usize;
+            let have_bytes = self.material_buffer_capacity * MATERIAL_ALIGN as usize;
+            if self.material_buffer_3d.is_none() || bytes_needed > have_bytes {
+                let slots = needed_slots.next_power_of_two().max(1);
+                let buf = device.create_buffer(&BufferDescriptor {
+                    label: Some("Groot 3D Material Uniforms"),
+                    size: (slots as u64) * MATERIAL_ALIGN,
+                    usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.material_buffer_3d = Some(buf);
+                self.material_buffer_capacity = slots;
+                self.frame_stats.buffer_reallocs += 1;
+                if let (Some(layout), Some(cam), Some(light), Some(mat)) = (
+                    self.bind_group_layout_3d.as_ref(),
+                    self.camera_buffer_3d.as_ref(),
+                    self.light_buffer_3d.as_ref(),
+                    self.material_buffer_3d.as_ref(),
+                ) {
+                    self.bind_group_3d = Some(device.create_bind_group(&BindGroupDescriptor {
+                        label: Some("Groot 3D Bind Group"),
+                        layout,
+                        entries: &[
+                            BindGroupEntry { binding: 0, resource: cam.as_entire_binding() },
+                            BindGroupEntry { binding: 1, resource: light.as_entire_binding() },
+                            BindGroupEntry { binding: 2, resource: BindingResource::Buffer(BufferBinding {
+                                buffer: mat,
+                                offset: 0,
+                                size: std::num::NonZeroU64::new(MATERIAL_ALIGN),
+                            }) },
+                        ],
+                    }));
+                }
+            }
+            if let Some(buf) = self.material_buffer_3d.as_ref() {
+                for (i, mat) in self.material_staging_3d.iter().enumerate() {
+                    queue.write_buffer(buf, i as u64 * MATERIAL_ALIGN, bytemuck::bytes_of(mat));
+                }
+            }
+        }
         self.frame_stats.upload_us = t_up_start.elapsed().as_micros() as u32;
 
         let t_enc_start = Instant::now();
@@ -996,24 +1258,29 @@ impl GpuRenderer {
 
             // 1. Render 3D instances first with 4x MSAA & depth testing
             if !self.pending_draws_3d.is_empty() {
-                if let (Some(pipeline_3d), Some(bind_group_3d), Some(instance_buf)) = (
+                if let (Some(pipeline_3d), Some(pipeline_3d_twosided), Some(bind_group_3d), Some(instance_buf)) = (
                     self.pipeline_3d.as_ref(),
+                    self.pipeline_3d_twosided.as_ref(),
                     self.bind_group_3d.as_ref(),
                     self.instance_buffer_3d.as_ref(),
                 ) {
-                    pass.set_pipeline(pipeline_3d);
-                    pass.set_bind_group(0, bind_group_3d, &[]);
-
                     for batch in &self.pending_draws_3d {
-                        if let Some(mesh) = self.meshes.get(&batch.mesh_id) {
-                            pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                            pass.set_vertex_buffer(1, instance_buf.slice(batch.byte_offset..));
-                            pass.set_index_buffer(mesh.index_buffer.slice(..), IndexFormat::Uint32);
-                            pass.draw_indexed(0..mesh.index_count, 0, 0..batch.instance_count);
-                            instances_rendered += batch.instance_count;
-                            triangles_rendered += batch.instance_count * (mesh.index_count / 3);
-                            draw_calls += 1;
+                        let Some(mesh) = self.meshes.get(&batch.mesh_id) else {
+                            continue;
+                        };
+                        let pipeline = if batch.double_sided { pipeline_3d_twosided } else { pipeline_3d };
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, bind_group_3d, &[batch.material_offset]);
+                        if let Some(texture) = self.textures.get(&batch.texture_id) {
+                            pass.set_bind_group(1, &texture.bind_group, &[]);
                         }
+                        pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                        pass.set_vertex_buffer(1, instance_buf.slice(batch.byte_offset..));
+                        pass.set_index_buffer(mesh.index_buffer.slice(..), IndexFormat::Uint32);
+                        pass.draw_indexed(0..mesh.index_count, 0, 0..batch.instance_count);
+                        instances_rendered += batch.instance_count;
+                        triangles_rendered += batch.instance_count * (mesh.index_count / 3);
+                        draw_calls += 1;
                     }
                 }
             }
@@ -1042,6 +1309,7 @@ impl GpuRenderer {
 
         self.pending_draws_3d.clear();
         self.instance_data_staging.clear();
+        self.material_staging_3d.clear();
 
         let t_pres_wait = Instant::now();
         output.present();

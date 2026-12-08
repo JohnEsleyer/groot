@@ -26,9 +26,35 @@ extern "ube:graphics/gpu3d@0.2.0" fn "draw-instances" host_gpu3d_draw_instances(
     inst_ptr: i32, inst_len: i32
 )
 
+extern "ube:graphics/gpu3d@0.2.0" fn "set-material" host_gpu3d_set_material(
+    texture_id: i32, roughness: f32, metallic: f32, double_sided: bool
+)
+
 extern "ube:graphics/gpu3d@0.2.0" fn "draw-frame" host_gpu3d_draw_frame(
     r: f64, g: f64, b: f64
 )
+
+extern "ube:graphics/assets3d@0.2.0" fn "load-glb" host_assets_load_glb(
+    p_ptr: i32, p_len: i32
+) -> i32
+
+extern "ube:graphics/assets3d@0.2.0" fn "unload-model" host_assets_unload_model(id: i32)
+
+extern "ube:graphics/assets3d@0.2.0" fn "get-bounds" host_assets_get_bounds(id: i32) -> []f32
+
+extern "ube:graphics/assets3d@0.2.0" fn "draw-model-instances" host_assets_draw_model_instances(
+    id: i32, inst_ptr: i32, inst_len: i32
+)
+
+extern "ube:graphics/assets3d@0.2.0" fn "draw-model-animated" host_assets_draw_model_animated(
+    id: i32, c_ptr: i32, c_len: i32, time_secs: f32, inst_ptr: i32, inst_len: i32
+)
+
+extern "ube:graphics/assets3d@0.2.0" fn "get-node-matrix" host_assets_get_node_matrix(
+    id: i32, n_ptr: i32, n_len: i32, c_ptr: i32, c_len: i32, time_secs: f32
+) -> []f32
+
+extern "ube:graphics/assets3d@0.2.0" fn "poll-hot-reload" host_assets_poll_hot_reload() -> bool
 
 pub fn upload_mesh(view vertices: []f32, view indices: []u32) -> i32 {
     return host_gpu3d_upload_mesh(vertices.ptr, vertices.len, indices.ptr, indices.len)
@@ -57,6 +83,16 @@ pub fn set_directional_light(dir: math::Vec3, c: color::Color, intensity: f32) {
 
 pub fn set_sun_light(dir: math::Vec3, c: color::Color) {
     set_directional_light(move dir, move c, 1.0)
+}
+
+/// Bind the albedo texture and PBR parameters for subsequent 3D draws.
+/// Use texture_id 0 for an untextured (white) material.
+pub fn set_material(texture_id: i32, roughness: f32, metallic: f32, double_sided: bool) {
+    host_gpu3d_set_material(texture_id, roughness, metallic, double_sided)
+}
+
+pub fn poll_hot_reload() -> bool {
+    return host_assets_poll_hot_reload()
 }
 
 pub fn draw_instances(mesh_id: i32, view transforms: []math::Mat4) {
@@ -184,4 +220,98 @@ pub fn load_plane_mesh(size: f32) -> i32 {
         0, 1, 2,  0, 2, 3
     }
     return upload_mesh(vertices, indices)
+}
+
+// --- Host-loaded glTF / GLB models -----------------------------------------
+
+pub struct Model3D {
+    pub id: i32
+}
+
+pub fn load_model(view path: string) -> Model3D {
+    return Model3D{ id: host_assets_load_glb(path.ptr, path.len) }
+}
+
+pub fn (m Model3D) is_valid() -> bool {
+    return m.id > 0
+}
+
+pub fn (m Model3D) unload() {
+    host_assets_unload_model(m.id)
+}
+
+pub fn (m Model3D) bounds() -> math::AABB3D {
+    let b = host_assets_get_bounds(m.id)
+    if b.len < 6 {
+        return math::aabb3d(math::vec3(0.0, 0.0, 0.0), math::vec3(0.0, 0.0, 0.0))
+    }
+    return math::aabb3d(
+        math::vec3(b[0], b[1], b[2]),
+        math::vec3(b[3], b[4], b[5])
+    )
+}
+
+pub fn (m Model3D) node_matrix(view node_name: string, view clip: string, time_secs: f32) -> math::Mat4 {
+    let vals = host_assets_get_node_matrix(
+        m.id, node_name.ptr, node_name.len, clip.ptr, clip.len, time_secs
+    )
+    let mut out = [16]f32{
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0
+    }
+    let mut i = 0
+    while i < 16 && i < vals.len {
+        out[i] = vals[i]
+        i += 1
+    }
+    return math::Mat4{ m: out }
+}
+
+pub fn (m Model3D) draw_instances(view transforms: []math::Mat4) {
+    let mut inst = []f32{}
+    let mut i = 0
+    while i < transforms.len {
+        let mut j = 0
+        while j < 16 {
+            inst.push(transforms[i].at(j))
+            j += 1
+        }
+        inst.push(1.0)
+        inst.push(1.0)
+        inst.push(1.0)
+        inst.push(1.0)
+        i += 1
+    }
+    host_assets_draw_model_instances(m.id, inst.ptr, inst.len)
+}
+
+pub fn (m Model3D) draw_animated(view clip: string, time_secs: f32, view transform: math::Mat4) {
+    let mut inst = []f32{}
+    let mut j = 0
+    while j < 16 {
+        inst.push(transform.at(j))
+        j += 1
+    }
+    inst.push(1.0)
+    inst.push(1.0)
+    inst.push(1.0)
+    inst.push(1.0)
+    host_assets_draw_model_animated(m.id, clip.ptr, clip.len, time_secs, inst.ptr, inst.len)
+}
+
+pub fn (m Model3D) draw_animated_tinted(view clip: string, time_secs: f32, view transform: math::Mat4, view tint: color::Color) {
+    let mut inst = []f32{}
+    let mut j = 0
+    while j < 16 {
+        inst.push(transform.at(j))
+        j += 1
+    }
+    let cf = color_floats(tint)
+    inst.push(cf[0])
+    inst.push(cf[1])
+    inst.push(cf[2])
+    inst.push(cf[3])
+    host_assets_draw_model_animated(m.id, clip.ptr, clip.len, time_secs, inst.ptr, inst.len)
 }

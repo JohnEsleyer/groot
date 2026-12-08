@@ -20,8 +20,39 @@ interface gpu3d {
     set-camera: func(view-proj: list<f32>, eye-pos: list<f32>);
     set-directional-light: func(dir: list<f32>, color: list<f32>, intensity: f32);
 
+    /// Bind a texture (from `gpu.upload-texture`) and PBR parameters for all
+    /// subsequent `draw-instances` calls. Use texture-id 0 for untextured.
+    set-material: func(texture-id: u32, roughness: f32, metallic: f32, double-sided: bool);
+
     draw-instances: func(mesh: mesh-id, instance-data: list<f32>);
     draw-frame: func(clear-r: f64, clear-g: f64, clear-b: f64);
+}
+
+/// Host-owned glTF/GLB asset pipeline. Parsing, texture decoding, animation
+/// evaluation and hot-reloading live in the Rust host so guests can focus on
+/// gameplay and stay well inside the bump-arena budget.
+interface assets3d {
+    type model-id = u32;
+
+    /// Load a Macaron .glb file relative to GROOT_ASSET_DIR (default ./assets).
+    /// Returns 0 on failure.
+    load-glb: func(path: string) -> model-id;
+    unload-model: func(id: model-id);
+
+    /// Returns 6 floats [min_x, min_y, min_z, max_x, max_y, max_z] in model space.
+    get-bounds: func(id: model-id) -> list<f32>;
+
+    /// Draw all meshes/materials of a loaded model with 20-float instances.
+    draw-model-instances: func(id: model-id, instance-data: list<f32>);
+
+    /// Draw a rigged model at a given animation clip and time (seconds).
+    draw-model-animated: func(id: model-id, clip-name: string, time-secs: f32, instance-data: list<f32>);
+
+    /// Query a named node/bone/socket world matrix (16 floats) at clip time.
+    get-node-matrix: func(id: model-id, node-name: string, clip-name: string, time-secs: f32) -> list<f32>;
+
+    /// Returns true if any loaded .glb asset changed on disk and was hot-reloaded.
+    poll-hot-reload: func() -> bool;
 }
 
 interface input {
@@ -55,12 +86,28 @@ interface manifest {
     manifest-height: func() -> u32;
 }
 
+interface storage {
+    save-bytes: func(key: string, data: list<u8>, atomic: bool, create-backup: bool) -> bool;
+    exists: func(key: string) -> bool;
+    delete: func(key: string) -> bool;
+    flush: func() -> bool;
+    load-open: func(key: string) -> s32;
+    load-word: func(word-idx: u32) -> u64;
+    load-close: func();
+    list-open: func(prefix: string) -> u32;
+    list-key-len: func(idx: u32) -> u32;
+    list-key-word: func(idx: u32, word-idx: u32) -> u64;
+    list-close: func();
+}
+
 world groot-runner {
     import window;
     import gpu;
     import gpu3d;
+    import assets3d;
     import input;
     import trace;
     import manifest;
+    import storage;
     include wasi:cli/command@0.2.0;
 }

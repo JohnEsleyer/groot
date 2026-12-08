@@ -1,9 +1,12 @@
+mod assets3d;
 mod gpu;
 mod input;
 mod telemetry;
 mod trace;
 mod window;
+mod storage;
 
+use assets3d::AssetManager;
 use gpu::GpuRenderer;
 use input::{InputQueue, RawInputEvent};
 use std::env;
@@ -13,7 +16,7 @@ use telemetry::{TelemetryPacket, TelemetryServer};
 use trace::{FlightRecorder, FrameTimings};
 use wasmtime::component::{Component, Linker, ResourceTable};
 use wasmtime::{Config, Engine, Store};
-use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiView};
+use wasmtime_wasi::{DirPerms, FilePerms, WasiCtx, WasiCtxBuilder, WasiView};
 use window::WindowManager;
 use winit::event::{ElementState, Event, MouseButton, WindowEvent};
 use winit::event_loop::{ControlFlow, EventLoop};
@@ -29,6 +32,8 @@ wasmtime::component::bindgen!({
 struct HostState {
     window_mgr: WindowManager,
     gpu: GpuRenderer,
+    assets: AssetManager,
+    storage: storage::StorageManager,
     inputs: Arc<Mutex<InputQueue>>,
     wasi: WasiCtx,
     table: ResourceTable,
@@ -410,6 +415,20 @@ impl ube::graphics::manifest::Host for HostState {
     }
 }
 
+impl ube::graphics::storage::Host for HostState {
+    fn save_bytes(&mut self, key: String, data: Vec<u8>, atomic: bool, create_backup: bool) -> bool { self.storage.save(&key, &data, atomic, create_backup) }
+    fn exists(&mut self, key: String) -> bool { self.storage.exists(&key) }
+    fn delete(&mut self, key: String) -> bool { self.storage.delete(&key) }
+    fn flush(&mut self) -> bool { self.storage.flush() }
+    fn load_open(&mut self, key: String) -> i32 { self.storage.load_open(&key) }
+    fn load_word(&mut self, word_idx: u32) -> u64 { self.storage.load_word(word_idx) }
+    fn load_close(&mut self) { self.storage.load_close(); }
+    fn list_open(&mut self, prefix: String) -> u32 { self.storage.list_open(&prefix) }
+    fn list_key_len(&mut self, idx: u32) -> u32 { self.storage.key_len(idx) }
+    fn list_key_word(&mut self, idx: u32, word_idx: u32) -> u64 { self.storage.key_word(idx, word_idx) }
+    fn list_close(&mut self) { self.storage.list_close(); }
+}
+
 impl ube::graphics::gpu::Host for HostState {
     fn setup(&mut self, width: u32, height: u32) {
         let _t = Instant::now();
@@ -466,6 +485,12 @@ impl ube::graphics::gpu3d::Host for HostState {
         self.abi_end(_t);
     }
 
+    fn set_material(&mut self, texture_id: u32, roughness: f32, metallic: f32, double_sided: bool) {
+        let _t = Instant::now();
+        self.gpu.set_material_3d(texture_id, roughness, metallic, double_sided);
+        self.abi_end(_t);
+    }
+
     fn draw_instances(&mut self, mesh: u32, instance_data: Vec<f32>) {
         let _t = Instant::now();
         self.gpu.draw_instances_3d(mesh, &instance_data);
@@ -475,6 +500,87 @@ impl ube::graphics::gpu3d::Host for HostState {
     fn draw_frame(&mut self, clear_r: f64, clear_g: f64, clear_b: f64) {
         // present_frame resets abi counters itself; just forward
         self.present_frame(clear_r, clear_g, clear_b);
+    }
+}
+
+impl ube::graphics::assets3d::Host for HostState {
+    fn load_glb(&mut self, path: String) -> u32 {
+        let _t = Instant::now();
+        let (assets, gpu) = (&mut self.assets, &mut self.gpu);
+        let result = assets.load_glb(&path, gpu);
+        self.abi_end(_t);
+        result
+    }
+
+    fn unload_model(&mut self, id: u32) {
+        let _t = Instant::now();
+        let (assets, gpu) = (&mut self.assets, &mut self.gpu);
+        assets.unload(id, gpu);
+        self.abi_end(_t);
+    }
+
+    fn get_bounds(&mut self, id: u32) -> Vec<f32> {
+        let _t = Instant::now();
+        let result = self.assets.get_bounds(id);
+        self.abi_end(_t);
+        result
+    }
+
+    fn draw_model_instances(&mut self, id: u32, instance_data: Vec<f32>) {
+        let _t = Instant::now();
+        let (assets, gpu) = (&self.assets, &mut self.gpu);
+        assets.draw_instances(id, &instance_data, gpu);
+        self.abi_end(_t);
+    }
+
+    fn draw_model_animated(
+        &mut self,
+        id: u32,
+        clip_name: String,
+        time_secs: f32,
+        instance_data: Vec<f32>,
+    ) {
+        let _t = Instant::now();
+        let (assets, gpu) = (&self.assets, &mut self.gpu);
+        assets.draw_animated(id, &clip_name, time_secs, &instance_data, gpu);
+        self.abi_end(_t);
+    }
+
+    fn get_node_matrix(
+        &mut self,
+        id: u32,
+        node_name: String,
+        clip_name: String,
+        time_secs: f32,
+    ) -> Vec<f32> {
+        let _t = Instant::now();
+        let result = self.assets.node_matrix(id, &node_name, &clip_name, time_secs);
+        self.abi_end(_t);
+        result
+    }
+
+    fn poll_hot_reload(&mut self) -> bool {
+        let _t = Instant::now();
+        let debug = self.recorder.is_some();
+        let mut reloaded = false;
+        if debug {
+            let (assets, gpu) = (&mut self.assets, &mut self.gpu);
+            reloaded = assets.poll_hot_reload(gpu);
+            if reloaded {
+                let frame = self.frame_index;
+                if let Some(ref mut rec) = self.recorder {
+                    rec.push_event(frame, 0, "INFO", "assets", "glb_hot_reload", "model reloaded".to_string());
+                }
+                if let Some(ref telem) = self.telemetry {
+                    telem.publish_event(format!(
+                        "INFO|f:{}|+0us|cat:assets|glb_hot_reload|msg:model reloaded",
+                        frame
+                    ));
+                }
+            }
+        }
+        self.abi_end(_t);
+        reloaded
     }
 }
 
@@ -566,15 +672,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ube::graphics::window::add_to_linker(&mut linker, |state: &mut HostState| state)?;
     ube::graphics::gpu::add_to_linker(&mut linker, |state: &mut HostState| state)?;
     ube::graphics::gpu3d::add_to_linker(&mut linker, |state: &mut HostState| state)?;
+    ube::graphics::assets3d::add_to_linker(&mut linker, |state: &mut HostState| state)?;
     ube::graphics::input::add_to_linker(&mut linker, |state: &mut HostState| state)?;
     ube::graphics::trace::add_to_linker(&mut linker, |state: &mut HostState| state)?;
     ube::graphics::manifest::add_to_linker(&mut linker, |state: &mut HostState| state)?;
+    ube::graphics::storage::add_to_linker(&mut linker, |state: &mut HostState| state)?;
 
-    let wasi = WasiCtxBuilder::new()
+    // Preopen the asset directory read-only at /assets so guests can stream
+    // data files themselves in addition to the host-side assets3d pipeline.
+    let asset_dir = env::var_os("GROOT_ASSET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            let assets = std::path::PathBuf::from("assets");
+            if assets.is_dir() {
+                assets
+            } else {
+                std::path::PathBuf::from(".")
+            }
+        });
+    let mut wasi_builder = WasiCtxBuilder::new();
+    wasi_builder
         .inherit_stdout()
         .inherit_stderr()
-        .inherit_stdin()
-        .build();
+        .inherit_stdin();
+    if asset_dir.is_dir() {
+        if let Err(err) =
+            wasi_builder.preopened_dir(&asset_dir, "/assets", DirPerms::READ, FilePerms::READ)
+        {
+            log::warn!("could not preopen {} at /assets: {err}", asset_dir.display());
+        }
+    }
+    let wasi = wasi_builder.build();
 
     let inputs = Arc::new(Mutex::new(InputQueue::new()));
     let target_fps = env::var("GROOT_FPS")
@@ -624,6 +752,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         HostState {
             window_mgr: WindowManager::new(),
             gpu: GpuRenderer::new(),
+            assets: AssetManager::new(),
+            storage: storage::StorageManager::new(&project_name),
             inputs: Arc::clone(&inputs),
             wasi,
             table: ResourceTable::new(),
@@ -831,6 +961,10 @@ fn key_code_to_u32(code: KeyCode) -> u32 {
         KeyCode::Escape => 27,
         KeyCode::Tab => 9,
         KeyCode::Backspace => 8,
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => 16,
+        KeyCode::ControlLeft | KeyCode::ControlRight => 17,
+        KeyCode::Minus => 189,
+        KeyCode::Equal => 187,
         KeyCode::ArrowLeft => 37,
         KeyCode::ArrowUp => 38,
         KeyCode::ArrowRight => 39,

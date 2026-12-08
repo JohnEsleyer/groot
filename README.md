@@ -17,7 +17,11 @@ reference.
 
 - **2D renderer** — color-vertex quad batching, `Camera2D`, world/screen transforms.
 - **3D forward renderer** — indexed meshes, perspective camera, directional lighting,
-  per-instance model matrices, and optional per-instance tints.
+  per-instance model matrices, optional per-instance tints, and PBR-style materials
+  (albedo texture, roughness, metallic, double-sided).
+- **Host-side GLB pipeline** — loads Macaron `.glb` files, evaluates animation clips
+  with CPU skinning, exposes node/socket matrices, decodes textures, and hot-reloads
+  assets when they change on disk.
 - **Built-in primitives** — cube and ground plane meshes for quick 3D scenes.
 - **Game systems** — generational ECS, AABB collision/raycasts, input state, texture
   atlas regions, timing/FPS tracking.
@@ -158,6 +162,32 @@ native host.
 See [`examples/README.md`](examples/README.md) for per-example build commands and a
 one-line verification script.
 
+### Loading Macaron models
+
+Export a scene with `macaron build . --glb -o assets/hero.glb`, then load it at
+runtime through `platform3d::Model3D`:
+
+```ube
+let hero = platform3d::load_model("hero.glb")
+if hero.is_valid() {
+    arena {
+        platform3d::set_camera(cam.view_projection(), cam.position)
+        platform3d::set_directional_light(math::vec3(0.3, -1.0, 0.5), color::white(), 1.0)
+        hero.draw_animated("Idle", t, root)
+        let socket = hero.node_matrix("Hand", "Idle", t)
+    }
+}
+```
+
+The host resolves paths against `GROOT_ASSET_DIR` (default `./assets`), decodes
+textures, skins animated meshes, and re-imports the file when it changes. Poll
+`platform3d::poll_hot_reload()` once per frame to pick up live edits. For a
+zero-file workflow, `macaron build . --ube` emits a self-contained Ube module
+that uploads triangulated meshes through `platform3d::upload_mesh`.
+
+See [`docs/guides/06-3d-models-and-animation.md`](docs/guides/06-3d-models-and-animation.md)
+for the full API, PBR material controls, and coordinate conventions.
+
 ---
 
 ## Engine Packages
@@ -168,8 +198,8 @@ one-line verification script.
 | `pkgs/groot/render` | `SpriteBatcher` (8-float vertices), `Camera2D`, quad/rect drawing. |
 | `pkgs/groot/render3d` | `Camera3D` with view, projection, view-projection, and frustum. |
 | `pkgs/groot/platform` | 2D guest bridge to `ube:graphics/window`, `gpu`, and `input`. |
-| `pkgs/groot/platform3d` | 3D guest bridge: mesh upload, camera, light, instanced draws, primitives. |
-| `pkgs/groot/math` | `Vec2`, `Vec3`, `Mat4`, `Rect`, `Transform`, `Quat`, frustum/AABB types. |
+| `pkgs/groot/platform3d` | 3D guest bridge: mesh upload, camera, light, PBR material, GLB models, animation, instanced draws, primitives. |
+| `pkgs/groot/math` | `Vec2`, `Vec3`, `Mat4`, `Rect`, `Transform`, `Quat`, TRS/quaternion helpers, frustum/AABB types. |
 | `pkgs/groot/color` | RGBA `Color`, presets, and interpolation. |
 | `pkgs/groot/ecs` | Generational entity `World`, sprite/rigid-body components, handle lookup. |
 | `pkgs/groot/physics2d` | AABB checks, collision manifolds, raycasts, MTV resolution. |
@@ -187,8 +217,9 @@ The contract lives in [`wit/groot.wit`](wit/groot.wit) and is exposed to guests 
 | Interface | Operations |
 | :--- | :--- |
 | `window` | `create-window` |
-| `gpu` | `setup`, `set-vertices`, `draw-frame` |
-| `gpu3d` | mesh upload/destroy, camera, directional light, instanced draw, frame present |
+| `gpu` | `setup`, `set-vertices`, texture upload/bind, `draw-frame` |
+| `gpu3d` | mesh upload/destroy, camera, directional light, PBR material, instanced draw, frame present |
+| `assets3d` | GLB load/unload, bounds, node matrices, animated draws, hot reload |
 | `input` | key/mouse down queries, mouse position |
 
 The `groot-runner` world includes `wasi:cli/command@0.2.0`, so components can use WASI
