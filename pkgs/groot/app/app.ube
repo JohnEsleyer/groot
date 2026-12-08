@@ -82,6 +82,14 @@ pub fn (mut app App) draw_rect_xywh(x: f32, y: f32, w: f32, h: f32) {
     app.batcher.draw_rect_rgba(x, y, w, h, 1.0, 1.0, 1.0, 1.0)
 }
 
+pub fn (mut app App) draw_text_px(view text: string, x: f32, y: f32, size_px: f32, view c: color::Color) {
+    app.batcher.draw_text_px(text, x, y, size_px, c)
+}
+
+pub fn (view app App) measure_text(view text: string, size_px: f32) -> f32 {
+    return render::measure_text_px(text, size_px)
+}
+
 pub fn (mut app App) present() {
     platform::submit(app.batcher.vertices)
     platform::present(app.clear.r as f64, app.clear.g as f64, app.clear.b as f64)

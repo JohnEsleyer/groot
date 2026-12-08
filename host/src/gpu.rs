@@ -98,6 +98,12 @@ pub struct GpuRenderer {
     next_texture_id: u32,
     active_texture_id: u32,
 
+    // Text Pipeline
+    text_renderer: Option<crate::text::TextRenderer>,
+    text_pipeline: Option<RenderPipeline>,
+    text_vertex_buffer: Option<Buffer>,
+    text_vertex_capacity: usize,
+
     // 3D Pipeline
     pipeline_3d: Option<RenderPipeline>,
     pipeline_3d_twosided: Option<RenderPipeline>,
@@ -167,6 +173,10 @@ impl GpuRenderer {
             textures: HashMap::new(),
             next_texture_id: 1,
             active_texture_id: 0,
+            text_renderer: None,
+            text_pipeline: None,
+            text_vertex_buffer: None,
+            text_vertex_capacity: 0,
             pipeline_3d: None,
             pipeline_3d_twosided: None,
             camera_buffer_3d: None,
@@ -352,6 +362,13 @@ impl GpuRenderer {
                 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                     return textureSample(sprite_texture, sprite_sampler, in.uv) * in.color;
                 }
+
+                @fragment
+                fn fs_text(in: VertexOutput) -> @location(0) vec4<f32> {
+                    let cov = textureSample(sprite_texture, sprite_sampler, in.uv).r;
+                    let alpha = pow(cov, 0.85) * in.color.a;
+                    return vec4<f32>(in.color.rgb, alpha);
+                }
             "#
                 .into(),
             ),
@@ -447,6 +464,64 @@ impl GpuRenderer {
         self.pipeline = Some(pipeline);
         self.viewport_buffer = Some(viewport_buffer);
         self.bind_group = Some(bind_group);
+
+        let queue = self.queue.as_ref().unwrap();
+        let text_renderer = crate::text::TextRenderer::new(device, queue);
+        let text_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Groot Text Pipeline Layout"),
+            bind_group_layouts: &[&viewport_layout, &text_renderer.bind_group_layout],
+            push_constant_ranges: &[],
+        });
+        let text_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Groot Text Pipeline"),
+            layout: Some(&text_layout),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: "vs_main",
+                buffers: &[VertexBufferLayout {
+                    array_stride: stride,
+                    step_mode: VertexStepMode::Vertex,
+                    attributes: &[
+                        VertexAttribute { offset: 0, shader_location: 0, format: VertexFormat::Float32x2 },
+                        VertexAttribute { offset: (2 * std::mem::size_of::<f32>()) as BufferAddress, shader_location: 1, format: VertexFormat::Float32x2 },
+                        VertexAttribute { offset: (4 * std::mem::size_of::<f32>()) as BufferAddress, shader_location: 2, format: VertexFormat::Float32x4 },
+                    ],
+                }],
+            },
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: "fs_text",
+                targets: &[Some(ColorTargetState {
+                    format: config.format,
+                    blend: Some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: CompareFunction::Always,
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState {
+                count: SAMPLE_COUNT,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+        });
+        self.text_renderer = Some(text_renderer);
+        self.text_pipeline = Some(text_pipeline);
     }
 
     fn init_texture_pipeline(&mut self) {
@@ -1110,6 +1185,19 @@ impl GpuRenderer {
         });
     }
 
+    pub fn queue_text(&mut self, x: f32, y: f32, size_px: f32, text: &str, color: [f32; 4]) {
+        if let (Some(tr), Some(queue)) = (self.text_renderer.as_mut(), self.queue.as_ref()) {
+            tr.queue_text(queue, x, y, size_px, text, color);
+        }
+    }
+
+    pub fn measure_text(&self, size_px: f32, text: &str) -> f32 {
+        self.text_renderer
+            .as_ref()
+            .map(|tr| tr.measure_text(size_px, text))
+            .unwrap_or(0.0)
+    }
+
     pub fn draw_batch_all(
         &mut self,
         vertex_count_2d: u32,
@@ -1220,6 +1308,30 @@ impl GpuRenderer {
         }
         self.frame_stats.upload_us = t_up_start.elapsed().as_micros() as u32;
 
+        let text_vertex_count = self
+            .text_renderer
+            .as_ref()
+            .map(|tr| tr.vertex_count())
+            .unwrap_or(0);
+        if text_vertex_count > 0 {
+            if let Some(tr) = self.text_renderer.as_ref() {
+                let bytes_needed = tr.vertices.len() * std::mem::size_of::<f32>();
+                if bytes_needed > self.text_vertex_capacity {
+                    let new_cap = (bytes_needed * 2).max(4096);
+                    self.text_vertex_buffer = Some(device.create_buffer(&BufferDescriptor {
+                        label: Some("Groot Text Vertex Buffer"),
+                        size: new_cap as BufferAddress,
+                        usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }));
+                    self.text_vertex_capacity = new_cap;
+                }
+                if let Some(tvb) = self.text_vertex_buffer.as_ref() {
+                    queue.write_buffer(tvb, 0, bytemuck::cast_slice(&tr.vertices));
+                }
+            }
+        }
+
         let t_enc_start = Instant::now();
         let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor {
             label: Some("Groot Frame Encoder"),
@@ -1302,10 +1414,32 @@ impl GpuRenderer {
                     draw_calls += 1;
                 }
             }
+
+            // 3. Render queued text on top
+            if text_vertex_count > 0 {
+                if let (Some(tp), Some(bg), Some(tr), Some(tvb)) = (
+                    self.text_pipeline.as_ref(),
+                    self.bind_group.as_ref(),
+                    self.text_renderer.as_ref(),
+                    self.text_vertex_buffer.as_ref(),
+                ) {
+                    pass.set_pipeline(tp);
+                    pass.set_bind_group(0, bg, &[]);
+                    pass.set_bind_group(1, &tr.bind_group, &[]);
+                    pass.set_vertex_buffer(0, tvb.slice(..));
+                    pass.draw(0..text_vertex_count, 0..1);
+                    triangles_rendered += text_vertex_count / 3;
+                    draw_calls += 1;
+                }
+            }
         }
 
         queue.submit(std::iter::once(encoder.finish()));
         self.frame_stats.encode_us = t_enc_start.elapsed().as_micros() as u32;
+
+        if let Some(tr) = self.text_renderer.as_mut() {
+            tr.clear();
+        }
 
         self.pending_draws_3d.clear();
         self.instance_data_staging.clear();

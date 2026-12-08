@@ -100,6 +100,13 @@ interface storage {
     list-close: func();
 }
 
+interface text {
+    /// Queue a UTF-8 string to be drawn in screen-space pixels (top-left origin).
+    draw-text: func(x: f32, y: f32, size-px: f32, text: string, r: f32, g: f32, b: f32, a: f32);
+    /// Measure horizontal advance width in pixels at the given pixel size.
+    measure-text: func(size-px: f32, text: string) -> f32;
+}
+
 world groot-runner {
     import window;
     import gpu;
@@ -109,5 +116,6 @@ world groot-runner {
     import trace;
     import manifest;
     import storage;
+    import text;
     include wasi:cli/command@0.2.0;
 }

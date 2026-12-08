@@ -1,5 +1,6 @@
 mod assets3d;
 mod gpu;
+mod text;
 mod input;
 mod telemetry;
 mod trace;
@@ -415,6 +416,31 @@ impl ube::graphics::manifest::Host for HostState {
     }
 }
 
+impl ube::graphics::text::Host for HostState {
+    fn draw_text(
+        &mut self,
+        x: f32,
+        y: f32,
+        size_px: f32,
+        text: String,
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+    ) {
+        let _t = Instant::now();
+        self.gpu.queue_text(x, y, size_px, &text, [r, g, b, a]);
+        self.abi_end(_t);
+    }
+
+    fn measure_text(&mut self, size_px: f32, text: String) -> f32 {
+        let _t = Instant::now();
+        let w = self.gpu.measure_text(size_px, &text);
+        self.abi_end(_t);
+        w
+    }
+}
+
 impl ube::graphics::storage::Host for HostState {
     fn save_bytes(&mut self, key: String, data: Vec<u8>, atomic: bool, create_backup: bool) -> bool { self.storage.save(&key, &data, atomic, create_backup) }
     fn exists(&mut self, key: String) -> bool { self.storage.exists(&key) }
@@ -677,6 +703,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ube::graphics::trace::add_to_linker(&mut linker, |state: &mut HostState| state)?;
     ube::graphics::manifest::add_to_linker(&mut linker, |state: &mut HostState| state)?;
     ube::graphics::storage::add_to_linker(&mut linker, |state: &mut HostState| state)?;
+    ube::graphics::text::add_to_linker(&mut linker, |state: &mut HostState| state)?;
 
     // Preopen the asset directory read-only at /assets so guests can stream
     // data files themselves in addition to the host-side assets3d pipeline.

@@ -1413,6 +1413,7 @@ dependencies = [
 name = "groot-host"
 version = "0.2.0"
 dependencies = [
+ "ab_glyph",
  "bytemuck",
  "env_logger",
  "gltf",
