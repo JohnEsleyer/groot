@@ -14,7 +14,10 @@ pub const FLOATS_PER_VERTEX3D: usize = 8;
 /// Floats per 3D instance: Mat4 (16 floats) + tint rgba (4 floats) = 20 floats.
 pub const FLOATS_PER_INSTANCE3D: usize = 20;
 
-/// 4x Multi-Sample Anti-Aliasing for crisp geometric edges.
+/// 4x Multi-Sample Anti-Aliasing for crisp geometric edges on desktop; 1x on Android for compatibility.
+#[cfg(target_os = "android")]
+pub const SAMPLE_COUNT: u32 = 1;
+#[cfg(not(target_os = "android"))]
 pub const SAMPLE_COUNT: u32 = 4;
 
 #[repr(C)]
@@ -135,6 +138,10 @@ pub struct GpuRenderer {
     pub adapter_name: String,
     pub frame_stats: GpuFrameStats,
     pub clear_color: [f64; 4],
+    pub last_eye: [f32; 3],
+    pub last_light_dir: [f32; 3],
+    pub last_light_col: [f32; 4],
+    pub last_light_intensity: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -150,6 +157,9 @@ pub struct GpuFrameStats {
 impl GpuRenderer {
     pub fn new() -> Self {
         let instance = Instance::new(InstanceDescriptor {
+            #[cfg(target_os = "android")]
+            backends: Backends::all(),
+            #[cfg(not(target_os = "android"))]
             backends: Backends::PRIMARY,
             ..Default::default()
         });
@@ -202,6 +212,10 @@ impl GpuRenderer {
             adapter_name: "uninitialized".into(),
             frame_stats: GpuFrameStats::default(),
             clear_color: [0.06, 0.06, 0.09, 1.0],
+            last_eye: [0.0, 4.0, 10.0],
+            last_light_dir: [0.3, -1.0, 0.5],
+            last_light_col: [1.0, 1.0, 1.0, 1.0],
+            last_light_intensity: 1.0,
         }
     }
 
@@ -209,14 +223,30 @@ impl GpuRenderer {
     where
         W: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static,
     {
+        self.ensure_surface(window);
+        self.init_device_and_pipelines(width, height, vsync);
+    }
+
+    pub fn ensure_surface<W>(&mut self, window: Arc<W>)
+    where
+        W: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static,
+    {
         let surface = self
             .instance
             .create_surface(window)
             .expect("Failed to create wgpu surface");
+        self.surface = Some(surface);
+    }
+
+    pub fn init_device_and_pipelines(&mut self, width: u32, height: u32, vsync: bool) {
+        let surface = self
+            .surface
+            .as_ref()
+            .expect("ensure_surface must be called before init_device_and_pipelines");
 
         let adapter = pollster::block_on(self.instance.request_adapter(&RequestAdapterOptions {
             power_preference: PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
+            compatible_surface: Some(surface),
             force_fallback_adapter: false,
         }))
         .expect("No suitable GPU adapter found");
@@ -261,7 +291,6 @@ impl GpuRenderer {
         };
         surface.configure(&device, &config);
 
-        self.surface = Some(surface);
         self.device = Some(device);
         self.queue = Some(queue);
         self.config = Some(config);
@@ -272,6 +301,36 @@ impl GpuRenderer {
         self.create_pipeline();
         self.create_pipeline_3d();
         self.update_viewport();
+    }
+
+    pub fn suspend(&mut self) {
+        self.surface = None;
+    }
+
+    pub fn resume<W>(&mut self, window: Arc<W>, width: u32, height: u32)
+    where
+        W: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static,
+    {
+        if self.device.is_none() {
+            self.init_surface(window, width, height, true);
+            return;
+        }
+        self.ensure_surface(window);
+        let width = width.max(1);
+        let height = height.max(1);
+        if let (Some(surface), Some(device), Some(config)) =
+            (self.surface.as_ref(), self.device.as_ref(), self.config.as_mut())
+        {
+            let size_changed = config.width != width || config.height != height;
+            config.width = width;
+            config.height = height;
+            surface.configure(device, config);
+            if size_changed {
+                self.create_msaa_framebuffer(width, height);
+                self.create_depth_texture(width, height);
+                self.update_viewport();
+            }
+        }
     }
 
     fn create_msaa_framebuffer(&mut self, width: u32, height: u32) {
@@ -1124,6 +1183,7 @@ impl GpuRenderer {
         uniform.view_proj[..vp_len].copy_from_slice(&view_proj[..vp_len]);
         let eye_len = eye_pos.len().min(3);
         uniform.camera_pos[..eye_len].copy_from_slice(&eye_pos[..eye_len]);
+        self.last_eye[..eye_len].copy_from_slice(&eye_pos[..eye_len]);
         uniform.camera_pos[3] = 1.0;
         queue.write_buffer(buf, 0, bytemuck::bytes_of(&uniform));
     }
@@ -1138,11 +1198,50 @@ impl GpuRenderer {
         };
         let dir_len = dir.len().min(3);
         uniform.direction[..dir_len].copy_from_slice(&dir[..dir_len]);
+        self.last_light_dir[..dir_len].copy_from_slice(&dir[..dir_len]);
         let col_len = color.len().min(3);
         for i in 0..col_len {
             uniform.color[i] = color[i] * intensity;
+            self.last_light_col[i] = color[i];
         }
+        self.last_light_col[3] = if color.len() > 3 { color[3] } else { 1.0 };
+        self.last_light_intensity = intensity;
         queue.write_buffer(buf, 0, bytemuck::bytes_of(&uniform));
+    }
+
+    pub fn export_live_world_json(&self, project_name: &str) -> String {
+        let mut entities = Vec::new();
+        let mut idx = 0usize;
+        for batch in &self.pending_draws_3d {
+            let start = (batch.byte_offset as usize) / std::mem::size_of::<f32>();
+            for i in 0..batch.instance_count as usize {
+                let base = start + i * FLOATS_PER_INSTANCE3D;
+                if base + 20 > self.instance_data_staging.len() {
+                    break;
+                }
+                let m = &self.instance_data_staging[base..base + 16];
+                let c = &self.instance_data_staging[base + 16..base + 20];
+                let sx = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+                let sy = (m[4] * m[4] + m[5] * m[5] + m[6] * m[6]).sqrt();
+                let sz = (m[8] * m[8] + m[9] * m[9] + m[10] * m[10]).sqrt();
+                entities.push(format!(
+                    "{{\"name\":\"inst_{idx}_m{}\",\"kind\":\"cube\",\"pos\":[{},{},{}],\"rot_deg\":[0,0,0],\"scale\":[{},{},{}],\"tint\":[{},{},{},{}],\"roughness\":{},\"metallic\":{},\"visible\":true}}",
+                    batch.mesh_id, m[12], m[13], m[14], sx, sy, sz, c[0], c[1], c[2], c[3],
+                    self.current_roughness_3d, self.current_metallic_3d
+                ));
+                idx += 1;
+            }
+        }
+        format!(
+            "{{\"name\":{:?},\"clear_color\":[{},{},{},1.0],\"camera\":{{\"pos\":[{},{},{}],\"target\":[0,0,0],\"fov_deg\":45}},\"light\":{{\"dir\":[{},{},{}],\"color\":[{},{},{},{}],\"intensity\":{}}},\"entities\":[{}]}}",
+            project_name,
+            self.clear_color[0], self.clear_color[1], self.clear_color[2],
+            self.last_eye[0], self.last_eye[1], self.last_eye[2],
+            self.last_light_dir[0], self.last_light_dir[1], self.last_light_dir[2],
+            self.last_light_col[0], self.last_light_col[1], self.last_light_col[2], self.last_light_col[3],
+            self.last_light_intensity,
+            entities.join(",")
+        )
     }
 
     pub fn draw_instances_3d(&mut self, mesh_id: u32, instance_data: &[f32]) {

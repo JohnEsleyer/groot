@@ -299,3 +299,9 @@ done
 - [`_docs/POST_MORTEM_3D_INSTANCING.md`](_docs/POST_MORTEM_3D_INSTANCING.md) — the 3D
   instance-stride and matrix-transpose incident.
 - [`llm.txt`](llm.txt) — single-file API reference for LLM-assisted development.
+
+---
+
+## Macaron3D World Editor & Live Inspection
+
+Groot's debug telemetry server supports a `world` snapshot command (`host/src/telemetry.rs`, `host/src/gpu.rs`) that streams the current frame's 3D camera, directional light, clear color, and `InstanceBatch` transforms/tints to `macaron-view --live /tmp/groot-telemetry-<pid>.sock`. `platform3d::Model3D.draw_instances_tinted` (`pkgs/groot/platform3d/platform3d.ube`) also supports per-instance tinting for `.glb` models exported from `.groot.json` worlds.

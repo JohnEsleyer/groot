@@ -188,6 +188,8 @@ pub struct SharedState {
     pub events: VecDeque<String>,
     pub dump_requested: bool,
     pub dump_reply: Option<String>,
+    pub world_requested: bool,
+    pub world_reply: Option<String>,
 }
 
 pub struct TelemetryServer {
@@ -198,6 +200,9 @@ pub struct TelemetryServer {
 
 impl TelemetryServer {
     pub fn start(project_name: &str) -> Option<Self> {
+        if cfg!(target_os = "android") {
+            return None;
+        }
         let pid = std::process::id();
         let socket_path = format!("/tmp/groot-{}.sock", pid);
         let _ = std::fs::remove_file(&socket_path);
@@ -221,6 +226,8 @@ impl TelemetryServer {
             events: VecDeque::with_capacity(128),
             dump_requested: false,
             dump_reply: None,
+            world_requested: false,
+            world_reply: None,
         }));
         let has_clients = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
@@ -268,6 +275,9 @@ impl TelemetryServer {
                     if trimmed == "DUMP" {
                         let mut g = state_for_reader.lock().unwrap();
                         g.dump_requested = true;
+                    } else if trimmed == "world" || trimmed == "WORLD" {
+                        let mut g = state_for_reader.lock().unwrap();
+                        g.world_requested = true;
                     }
                 } else {
                     break;
@@ -285,7 +295,7 @@ impl TelemetryServer {
                 let mut g = state.lock().unwrap();
                 let pkts: Vec<[u8; 128]> = g.packets.drain(..).collect();
                 let evs: Vec<String> = g.events.drain(..).collect();
-                let rep = g.dump_reply.take();
+                let rep = g.dump_reply.take().or_else(|| g.world_reply.take());
                 (pkts, evs, rep)
             };
 
@@ -364,6 +374,25 @@ impl TelemetryServer {
     pub fn send_dump_reply(&self, reply: String) {
         if let Ok(mut guard) = self.state.lock() {
             guard.dump_reply = Some(reply);
+        }
+    }
+
+    pub fn check_world_requested(&self) -> bool {
+        if !self.has_clients() {
+            return false;
+        }
+        if let Ok(mut guard) = self.state.lock() {
+            let req = guard.world_requested;
+            guard.world_requested = false;
+            req
+        } else {
+            false
+        }
+    }
+
+    pub fn send_world_reply(&self, reply: String) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.world_reply = Some(reply);
         }
     }
 }

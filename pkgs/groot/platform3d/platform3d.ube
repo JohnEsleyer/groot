@@ -315,3 +315,23 @@ pub fn (m Model3D) draw_animated_tinted(view clip: string, time_secs: f32, view 
     inst.push(cf[3])
     host_assets_draw_model_animated(m.id, clip.ptr, clip.len, time_secs, inst.ptr, inst.len)
 }
+
+pub fn (m Model3D) draw_instances_tinted(view transforms: []math::Mat4, view tints: []color::Color) {
+    let mut inst = []f32{}
+    let count = if transforms.len < tints.len { transforms.len } else { tints.len }
+    let mut i = 0
+    while i < count {
+        let mut k = 0
+        while k < 16 {
+            inst.push(transforms[i].at(k))
+            k += 1
+        }
+        let rgba = color_floats(tints[i])
+        inst.push(rgba[0])
+        inst.push(rgba[1])
+        inst.push(rgba[2])
+        inst.push(rgba[3])
+        i += 1
+    }
+    host_assets3d_draw_instances(m.id as u32, inst.ptr, inst.len)
+}
