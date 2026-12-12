@@ -16,10 +16,14 @@ codebase.txt
 
 # WebAssembly
 *.wasm
-_docs/
+
+# Underscore-prefixed directories (local / scratch projects)
+_*/
 
 # Standalone projects (not part of the engine repo)
+/_games/
 /_driving-sim/
+/_sparkbench/
 
 prompt.txt
 /_site/

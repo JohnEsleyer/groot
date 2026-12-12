@@ -4,6 +4,11 @@ version = "0.2.0"
 edition = "2021"
 description = "Native winit + wgpu runner for Ube Groot components"
 
+[lib]
+name = "groot_host"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
 [[bin]]
 name = "groot-host"
 path = "src/main.rs"
@@ -21,3 +26,15 @@ log = "0.4"
 gltf = "1.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 ab_glyph = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.29", features = ["rwh_06", "android-native-activity"] }
+android-activity = { version = "0.5", features = ["native-activity"] }
+
+[package.metadata.android]
+package = "com.ube.groot"
+apk_name = "groot-host"
+assets = "assets"
+[package.metadata.android.sdk]
+min_sdk_version = 24
+target_sdk_version = 34

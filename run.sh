@@ -27,4 +27,7 @@ echo "==> Building ${NAME}..."
 "${UBE_BIN}" build "${EXAMPLE_DIR}/main.ube" --target=wasi2 -o "${WASM}"
 
 echo "==> Running ${NAME} with groot-host..."
+if [ -d "${EXAMPLE_DIR}/assets" ]; then
+    export GROOT_ASSET_DIR="${EXAMPLE_DIR}/assets"
+fi
 cargo run --manifest-path "${DIR}/host/Cargo.toml" -- "${WASM}"

@@ -36,6 +36,7 @@ cd _groot
 ./run.sh 10_procedural_mesh_3d
 ./run.sh 11_particle_fountain_3d
 ./run.sh 13_persistent_state
+./run.sh 14_bot_buddy_third_person
 ./run.sh flappy_groot
 ```
 
@@ -53,6 +54,7 @@ cd _groot
 | [`10_procedural_mesh_3d/`](10_procedural_mesh_3d/README.md) | **Procedural Mesh (3D)** | 3D | Builds a custom octahedron vertex/index buffer in Ube, uploads it, and tumbles it with quaternions. |
 | [`11_particle_fountain_3d/`](11_particle_fountain_3d/README.md) | **Particle Fountain (3D)** | 3D | 300 gravity-driven particles with ground bounces, lifecycle recycling, and `color::lerp` gradients. |
 | [`13_persistent_state/`](13_persistent_state/README.md) | **Persistent Session State** | 2D | Keeps score and session-best values alive between frames while rendering scratch data inside a regional arena. |
+| [`14_bot_buddy_third_person/`](14_bot_buddy_third_person/README.md) | **Bot Buddy Third-Person (3D)** | 3D | Loads an animated Macaron GLB, blends Idle/Walk/Run/Jump clips, camera-relative movement, orbit camera, platform collision, and a bone-socketed prop. |
 | [`flappy_groot/`](flappy_groot/README.md) | **Flappy Groot** | 2D | Full Flappy Bird game loop with entity recycling, flap physics, and regional scratch rendering. |
 | [`camera/`](camera/README.md) | **3D Camera Systems Suite** | 3D | Five standalone camera controllers: first-person, third-person orbit, isometric tactical, cinematic shake, and spring-lag with dynamic FOV. |
 | [`lighting/`](lighting/README.md) | **Lighting Laboratory** | 2D/3D | Day/night cycles, studio rigs, 2D torch attenuation, point-light grids, and rim/Fresnel lighting. |
@@ -157,6 +159,20 @@ Or use the runner helper with a nested path:
 ```
 
 See [`camera/README.md`](camera/README.md) for the math and controls of each controller.
+
+### 14. Bot Buddy Third-Person (3D)
+
+Loads the animated Bot Buddy GLB from `assets/` and runs a third-person
+controller with Idle/Walk/Run/Jump state selection, orbit camera, platform
+collision, and a hand-socketed energy cube.
+
+```bash
+./run.sh 14_bot_buddy_third_person
+```
+
+The helper sets `GROOT_ASSET_DIR` so `assets/bot_buddy.glb` resolves. To build
+manually, see
+[`14_bot_buddy_third_person/README.md`](14_bot_buddy_third_person/README.md).
 
 ---
 

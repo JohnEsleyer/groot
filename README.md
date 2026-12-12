@@ -157,6 +157,7 @@ native host.
 | [`09_frustum_culling_3d`](examples/09_frustum_culling_3d/README.md) | 3D | Extracts frustum planes and culls 400 AABB pillars before instanced rendering. |
 | [`10_procedural_mesh_3d`](examples/10_procedural_mesh_3d/README.md) | 3D | Generates a custom octahedron vertex/index buffer and tumbles it with quaternions. |
 | [`11_particle_fountain_3d`](examples/11_particle_fountain_3d/README.md) | 3D | 300 gravity-driven particles with bounces, recycling, and color gradients. |
+| [`14_bot_buddy_third_person`](examples/14_bot_buddy_third_person/README.md) | 3D | Animated Macaron GLB character with Idle/Walk/Run/Jump clips, camera-relative movement, orbit camera, platform collision, and a bone-socketed prop. |
 | [`flappy_groot`](examples/flappy_groot/README.md) | 2D | Complete game loop with entity recycling, flap physics, and scratch rendering. |
 
 See [`examples/README.md`](examples/README.md) for per-example build commands and a

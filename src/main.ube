@@ -1,0 +1,27 @@
+package main
+
+import "github.com/JohnEsleyer/groot/app"
+import "github.com/JohnEsleyer/groot/color"
+import "github.com/JohnEsleyer/groot/input"
+
+fn main() {
+    // Reads window title, size, and FPS from ube.mod / groot.toml automatically.
+    let mut game = app::app_new_from_manifest()
+    game.start()
+
+    let x: f32 = 100.0
+    let y: f32 = 100.0
+
+    while game.is_running {
+        game.begin_frame()
+        if game.input.is_key_pressed(input::key_escape()) {
+            game.stop()
+        }
+
+        // All draw calls and allocations inside 'arena' are reclaimed each frame.
+        arena {
+            game.draw_rect(x, y, 64.0, 64.0, color::purple())
+            game.present()
+        }
+    }
+}

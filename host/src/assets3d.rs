@@ -96,6 +96,8 @@ pub struct AssetManager {
     root: PathBuf,
     models: HashMap<u32, Model>,
     next_model_id: u32,
+    #[cfg(target_os = "android")]
+    android_app: Option<android_activity::AndroidApp>,
 }
 
 impl AssetManager {
@@ -114,7 +116,14 @@ impl AssetManager {
             root,
             models: HashMap::new(),
             next_model_id: 1,
+            #[cfg(target_os = "android")]
+            android_app: None,
         }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn set_android_app(&mut self, app: android_activity::AndroidApp) {
+        self.android_app = Some(app);
     }
 
     fn resolve(&self, path: &str) -> Option<PathBuf> {
@@ -144,6 +153,31 @@ impl AssetManager {
     }
 
     pub fn load_glb(&mut self, path: &str, gpu: &mut GpuRenderer) -> u32 {
+        #[cfg(target_os = "android")]
+        if let Some(app) = &self.android_app {
+            let clean = path.trim_start_matches("./");
+            if let Ok(cstr) = std::ffi::CString::new(clean) {
+                if let Some(mut asset) = app.asset_manager().open(&cstr) {
+                    let mut bytes = Vec::new();
+                    use std::io::Read;
+                    if asset.read_to_end(&mut bytes).is_ok() {
+                        return match build_model_from_slice(&bytes, gpu) {
+                            Ok(model) => {
+                                let id = self.next_model_id;
+                                self.next_model_id = self.next_model_id.wrapping_add(1).max(1);
+                                self.models.insert(id, model);
+                                id
+                            }
+                            Err(err) => {
+                                log::warn!("assets3d: failed to load {path} from APK assets: {err}");
+                                0
+                            }
+                        };
+                    }
+                }
+            }
+        }
+
         let Some(full) = self.resolve(path) else {
             log::warn!("assets3d: refusing to load '{path}' outside asset root");
             return 0;
@@ -321,7 +355,15 @@ fn read_instance(data: &[f32], stride: usize, index: usize) -> ([f32; 16], [f32;
 }
 
 fn build_model(path: &Path, gpu: &mut GpuRenderer) -> Result<Model, String> {
-    let (doc, buffers, images) = gltf::import(path).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let mut model = build_model_from_slice(&bytes, gpu)?;
+    model.modified = fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    model.path = path.to_path_buf();
+    Ok(model)
+}
+
+fn build_model_from_slice(bytes: &[u8], gpu: &mut GpuRenderer) -> Result<Model, String> {
+    let (doc, buffers, images) = gltf::import_slice(bytes).map_err(|e| e.to_string())?;
     let buffer_bytes: Vec<&[u8]> = buffers.iter().map(|b| b.0.as_slice()).collect();
 
     let mut nodes: Vec<Node> = Vec::with_capacity(doc.nodes().len());
@@ -510,10 +552,9 @@ fn build_model(path: &Path, gpu: &mut GpuRenderer) -> Result<Model, String> {
         });
     }
 
-    let modified = fs::metadata(path).ok().and_then(|m| m.modified().ok());
     Ok(Model {
-        path: path.to_path_buf(),
-        modified,
+        path: PathBuf::new(),
+        modified: None,
         nodes,
         roots,
         submeshes,

@@ -333,5 +333,5 @@ pub fn (m Model3D) draw_instances_tinted(view transforms: []math::Mat4, view tin
         inst.push(rgba[3])
         i += 1
     }
-    host_assets3d_draw_instances(m.id as u32, inst.ptr, inst.len)
+    host_assets_draw_model_instances(m.id, inst.ptr, inst.len)
 }
