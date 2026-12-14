@@ -115,6 +115,12 @@ pub fn measure_text_px(view text: string, size_px: f32) -> f32 {
     return host_text_measure(size_px, text.ptr, text.len)
 }
 
+pub fn draw_text_px(
+    view text: string, x: f32, y: f32, size_px: f32, view c: color::Color
+) {
+    host_text_draw(x, y, size_px, text.ptr, text.len, c.r, c.g, c.b, c.a)
+}
+
 pub struct Camera2D {
     pub position:        math::Vec2,
     pub viewport_width:  f32,

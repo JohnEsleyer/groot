@@ -1,0 +1,397 @@
+package camera3d
+
+import "../math" as math
+import "../render3d" as render3d
+import "../platform3d" as platform3d
+
+pub fn mode_orbit() -> i32 { return 0 }
+pub fn mode_chase() -> i32 { return 1 }
+pub fn mode_fixed() -> i32 { return 2 }
+pub fn mode_fps()   -> i32 { return 3 }
+
+pub struct ScreenPoint {
+    pub visible: bool,
+    pub x:       f32,
+    pub y:       f32,
+    pub depth:   f32
+}
+
+pub struct WorldCamera {
+    pub mode:            i32,
+    pub pos:             math::Vec3,
+    pub target:          math::Vec3,
+    pub desired_target:  math::Vec3,
+    pub yaw:             f32,
+    pub pitch:           f32,
+    pub dist:            f32,
+    pub fov_y:           f32,
+    pub target_yaw:      f32,
+    pub target_pitch:    f32,
+    pub target_dist:     f32,
+    pub target_fov:      f32,
+    pub min_pitch:       f32,
+    pub max_pitch:       f32,
+    pub min_dist:        f32,
+    pub max_dist:        f32,
+    pub target_rate:     f32,
+    pub orbit_rate:      f32,
+    pub aspect:          f32,
+    pub near:            f32,
+    pub far:             f32,
+    pub shake_trauma:    f32,
+    pub shake_time:      f32
+}
+
+fn compute_orbit_eye(target: math::Vec3, yaw: f32, pitch: f32, dist: f32) -> math::Vec3 {
+    let cp = math::cos(pitch)
+    return math::vec3(
+        target.x + math::sin(yaw) * cp * dist,
+        target.y + math::sin(pitch) * dist,
+        target.z + math::cos(yaw) * cp * dist
+    )
+}
+
+pub fn orbit_camera(
+    target: math::Vec3, yaw: f32, pitch: f32, dist: f32, fov_y: f32, aspect: f32
+) -> WorldCamera {
+    let eye = compute_orbit_eye(target, yaw, pitch, dist)
+    return WorldCamera{
+        mode:           mode_orbit(),
+        pos:            move eye,
+        target:         math::vec3(target.x, target.y, target.z),
+        desired_target: math::vec3(target.x, target.y, target.z),
+        yaw:            yaw,
+        pitch:          pitch,
+        dist:           dist,
+        fov_y:          fov_y,
+        target_yaw:     yaw,
+        target_pitch:   pitch,
+        target_dist:    dist,
+        target_fov:     fov_y,
+        min_pitch:      0.18,
+        max_pitch:      1.38,
+        min_dist:       3.0,
+        max_dist:       28.0,
+        target_rate:    6.5,
+        orbit_rate:     12.0,
+        aspect:         aspect,
+        near:           0.1,
+        far:            500.0,
+        shake_trauma:   0.0,
+        shake_time:     0.0
+    }
+}
+
+pub fn chase_camera(
+    target: math::Vec3, yaw: f32, pitch: f32, dist: f32, aspect: f32
+) -> WorldCamera {
+    let mut c = orbit_camera(move target, yaw, pitch, dist, 0.785398, aspect)
+    c.mode = mode_chase()
+    c.target_rate = 10.0
+    c.min_dist = 2.5
+    c.max_dist = 14.0
+    return c
+}
+
+pub fn fixed_camera(
+    eye: math::Vec3, look_at: math::Vec3, fov_y: f32, aspect: f32
+) -> WorldCamera {
+    let dx = eye.x - look_at.x
+    let dz = eye.z - look_at.z
+    let dy = eye.y - look_at.y
+    let horiz = math::sqrt(dx * dx + dz * dz)
+    let dist = math::sqrt(horiz * horiz + dy * dy)
+    let yaw = math::atan2(dx, dz)
+    let pitch = math::atan2(dy, if horiz > 0.001 { horiz } else { 0.001 })
+    return WorldCamera{
+        mode:           mode_fixed(),
+        pos:            move eye,
+        target:         math::vec3(look_at.x, look_at.y, look_at.z),
+        desired_target: move look_at,
+        yaw:            yaw,
+        pitch:          pitch,
+        dist:           dist,
+        fov_y:          fov_y,
+        target_yaw:     yaw,
+        target_pitch:   pitch,
+        target_dist:    dist,
+        target_fov:     fov_y,
+        min_pitch:      -1.45,
+        max_pitch:      1.45,
+        min_dist:       0.5,
+        max_dist:       200.0,
+        target_rate:    8.0,
+        orbit_rate:     10.0,
+        aspect:         aspect,
+        near:           0.1,
+        far:            500.0,
+        shake_trauma:   0.0,
+        shake_time:     0.0
+    }
+}
+
+pub fn fps_camera(
+    eye: math::Vec3, yaw: f32, pitch: f32, fov_y: f32, aspect: f32
+) -> WorldCamera {
+    let cp = math::cos(pitch)
+    let look = math::vec3(
+        eye.x - math::sin(yaw) * cp,
+        eye.y + math::sin(pitch),
+        eye.z - math::cos(yaw) * cp
+    )
+    let mut c = fixed_camera(move eye, move look, fov_y, aspect)
+    c.mode = mode_fps()
+    c.yaw = yaw
+    c.target_yaw = yaw
+    c.pitch = pitch
+    c.target_pitch = pitch
+    return c
+}
+
+pub fn (mut c WorldCamera) orbit(dyaw: f32, dpitch: f32, ddist: f32) {
+    if c.mode == mode_fixed() { return }
+    c.target_yaw = math::wrap_angle(c.target_yaw + dyaw)
+    c.target_pitch = math::clamp(c.target_pitch + dpitch, c.min_pitch, c.max_pitch)
+    c.target_dist = math::clamp(c.target_dist + ddist, c.min_dist, c.max_dist)
+}
+
+pub fn (mut c WorldCamera) set_target(pos: math::Vec3) {
+    c.desired_target = move pos
+}
+
+pub fn (mut c WorldCamera) add_trauma(amount: f32) {
+    c.shake_trauma = math::clamp(c.shake_trauma + amount, 0.0, 1.0)
+}
+
+pub fn (mut c WorldCamera) update(dt: f32) {
+    c.shake_time += dt
+    c.shake_trauma = math::clamp(c.shake_trauma - 1.5 * dt, 0.0, 1.0)
+
+    let ta = math::exp_alpha(c.target_rate, dt)
+    let oa = math::exp_alpha(c.orbit_rate, dt)
+
+    c.yaw = math::lerp_angle(c.yaw, c.target_yaw, oa)
+    c.pitch = math::lerp(c.pitch, c.target_pitch, oa)
+    c.dist = math::lerp(c.dist, c.target_dist, oa)
+    c.fov_y = math::lerp(c.fov_y, c.target_fov, oa)
+
+    if c.mode == mode_orbit() || c.mode == mode_chase() {
+        c.target = math::vec3_lerp(c.target, c.desired_target, ta)
+        c.pos = compute_orbit_eye(c.target, c.yaw, c.pitch, c.dist)
+    } else if c.mode == mode_fps() {
+        c.pos = c.desired_target
+        let cp = math::cos(c.pitch)
+        c.target = math::vec3(
+            c.pos.x - math::sin(c.yaw) * cp,
+            c.pos.y + math::sin(c.pitch),
+            c.pos.z - math::cos(c.yaw) * cp
+        )
+    }
+}
+
+pub fn (c WorldCamera) to_render3d() -> render3d::Camera3D {
+    let pwr = c.shake_trauma * c.shake_trauma
+    let sx = math::sin(c.shake_time * 47.0) * 0.45 * pwr
+    let sy = math::cos(c.shake_time * 53.0) * 0.45 * pwr
+    let sz = math::sin(c.shake_time * 61.0) * 0.35 * pwr
+    return render3d::Camera3D{
+        position: math::vec3(c.pos.x + sx, c.pos.y + sy, c.pos.z + sz),
+        target:   math::vec3(c.target.x + sx * 0.5, c.target.y + sy * 0.5, c.target.z + sz * 0.5),
+        up:       math::vec3(0.0, 1.0, 0.0),
+        fov_y:    c.fov_y,
+        aspect:   c.aspect,
+        near:     c.near,
+        far:      c.far
+    }
+}
+
+pub fn (c WorldCamera) forward_xz() -> math::Vec3 {
+    return math::vec3_dir_xz(c.pos, c.target)
+}
+
+pub fn (c WorldCamera) right_xz() -> math::Vec3 {
+    let f = c.forward_xz()
+    return math::vec3(-f.z, 0.0, f.x)
+}
+
+pub fn project_point(view vp: math::Mat4, world_pos: math::Vec3, vw: f32, vh: f32) -> ScreenPoint {
+    let cx = vp.m[0] * world_pos.x + vp.m[4] * world_pos.y + vp.m[8]  * world_pos.z + vp.m[12]
+    let cy = vp.m[1] * world_pos.x + vp.m[5] * world_pos.y + vp.m[9]  * world_pos.z + vp.m[13]
+    let cz = vp.m[2] * world_pos.x + vp.m[6] * world_pos.y + vp.m[10] * world_pos.z + vp.m[14]
+    let cw = vp.m[3] * world_pos.x + vp.m[7] * world_pos.y + vp.m[11] * world_pos.z + vp.m[15]
+    if cw <= 0.001 {
+        return ScreenPoint{ visible: false, x: 0.0, y: 0.0, depth: 0.0 }
+    }
+    let ndc_x = cx / cw
+    let ndc_y = cy / cw
+    let ndc_z = cz / cw
+    if ndc_z < 0.0 || ndc_z > 1.0 {
+        return ScreenPoint{ visible: false, x: 0.0, y: 0.0, depth: ndc_z }
+    }
+    let sx = (ndc_x * 0.5 + 0.5) * vw
+    let sy = (0.5 - ndc_y * 0.5) * vh
+    return ScreenPoint{ visible: true, x: sx, y: sy, depth: ndc_z }
+}
+
+// --- Multi-camera Director --------------------------------------------------
+
+pub struct CameraDirector {
+    pub cameras:        []WorldCamera,
+    pub active_idx:     i32,
+    pub blend_t:        f32,
+    pub blend_duration: f32,
+    pub blend_from_pos: math::Vec3,
+    pub blend_from_tgt: math::Vec3,
+    pub blend_from_fov: f32,
+    pub cur_pos:        math::Vec3,
+    pub cur_target:     math::Vec3,
+    pub cur_fov:        f32,
+    pub cur_aspect:     f32,
+    pub cur_near:       f32,
+    pub cur_far:        f32
+}
+
+pub fn director_new() -> CameraDirector {
+    return CameraDirector{
+        cameras:        []WorldCamera{},
+        active_idx:     0,
+        blend_t:        1.0,
+        blend_duration: 0.5,
+        blend_from_pos: math::vec3(0.0, 5.0, 10.0),
+        blend_from_tgt: math::vec3_zero(),
+        blend_from_fov: 0.785398,
+        cur_pos:        math::vec3(0.0, 5.0, 10.0),
+        cur_target:     math::vec3_zero(),
+        cur_fov:        0.785398,
+        cur_aspect:     1280.0 / 720.0,
+        cur_near:       0.1,
+        cur_far:        500.0
+    }
+}
+
+pub fn (mut d CameraDirector) add(cam: WorldCamera) -> i32 {
+    let idx = d.cameras.len
+    if idx == 0 {
+        d.cur_pos = cam.pos
+        d.cur_target = cam.target
+        d.cur_fov = cam.fov_y
+        d.cur_aspect = cam.aspect
+        d.cur_near = cam.near
+        d.cur_far = cam.far
+    }
+    d.cameras.push(move cam)
+    return idx
+}
+
+pub fn (mut d CameraDirector) switch_to(idx: i32, transition_secs: f32) {
+    if idx < 0 || idx >= d.cameras.len || idx == d.active_idx {
+        return
+    }
+    d.blend_from_pos = d.cur_pos
+    d.blend_from_tgt = d.cur_target
+    d.blend_from_fov = d.cur_fov
+    d.active_idx = idx
+    if transition_secs <= 0.001 {
+        d.blend_duration = 0.001
+        d.blend_t = 1.0
+    } else {
+        d.blend_duration = transition_secs
+        d.blend_t = 0.0
+    }
+}
+
+pub fn (mut d CameraDirector) cycle_next(transition_secs: f32) -> i32 {
+    if d.cameras.len == 0 { return 0 }
+    let next = (d.active_idx + 1) % d.cameras.len
+    d.switch_to(next, transition_secs)
+    return next
+}
+
+pub fn (mut d CameraDirector) set_camera_target(idx: i32, target: math::Vec3) {
+    if idx < 0 || idx >= d.cameras.len { return }
+    let mut c = d.cameras[idx]
+    c.set_target(move target)
+    d.cameras[idx] = move c
+}
+
+pub fn (mut d CameraDirector) set_active_target(target: math::Vec3) {
+    let idx = d.active_idx
+    d.set_camera_target(idx, move target)
+}
+
+pub fn (mut d CameraDirector) orbit_active(dyaw: f32, dpitch: f32, ddist: f32) {
+    if d.active_idx < 0 || d.active_idx >= d.cameras.len { return }
+    let mut c = d.cameras[d.active_idx]
+    c.orbit(dyaw, dpitch, ddist)
+    d.cameras[d.active_idx] = move c
+}
+
+pub fn (mut d CameraDirector) add_trauma(amount: f32) {
+    if d.active_idx < 0 || d.active_idx >= d.cameras.len { return }
+    let mut c = d.cameras[d.active_idx]
+    c.add_trauma(amount)
+    d.cameras[d.active_idx] = move c
+}
+
+pub fn (mut d CameraDirector) update(dt: f32) {
+    let mut i = 0
+    while i < d.cameras.len {
+        let mut c = d.cameras[i]
+        c.update(dt)
+        d.cameras[i] = move c
+        i += 1
+    }
+
+    if d.cameras.len == 0 { return }
+    let act = d.cameras[d.active_idx].to_render3d()
+    d.cur_aspect = act.aspect
+    d.cur_near = act.near
+    d.cur_far = act.far
+
+    if d.blend_t < 1.0 {
+        d.blend_t = math::clamp(d.blend_t + dt / d.blend_duration, 0.0, 1.0)
+        // Smoothstep easing for cinematic camera transitions
+        let s = d.blend_t * d.blend_t * (3.0 - 2.0 * d.blend_t)
+        d.cur_pos = math::vec3_lerp(d.blend_from_pos, act.position, s)
+        d.cur_target = math::vec3_lerp(d.blend_from_tgt, act.target, s)
+        d.cur_fov = math::lerp(d.blend_from_fov, act.fov_y, s)
+    } else {
+        d.cur_pos = act.position
+        d.cur_target = act.target
+        d.cur_fov = act.fov_y
+    }
+}
+
+pub fn (view d CameraDirector) active_render_camera() -> render3d::Camera3D {
+    return render3d::Camera3D{
+        position: math::vec3(d.cur_pos.x, d.cur_pos.y, d.cur_pos.z),
+        target:   math::vec3(d.cur_target.x, d.cur_target.y, d.cur_target.z),
+        up:       math::vec3(0.0, 1.0, 0.0),
+        fov_y:    d.cur_fov,
+        aspect:   d.cur_aspect,
+        near:     d.cur_near,
+        far:      d.cur_far
+    }
+}
+
+pub fn (view d CameraDirector) apply() {
+    let cam = d.active_render_camera()
+    platform3d::set_camera(cam.view_projection(), cam.position)
+}
+
+pub fn (view d CameraDirector) forward_xz() -> math::Vec3 {
+    return math::vec3_dir_xz(
+        math::vec3(d.cur_pos.x, d.cur_pos.y, d.cur_pos.z),
+        math::vec3(d.cur_target.x, d.cur_target.y, d.cur_target.z)
+    )
+}
+
+pub fn (view d CameraDirector) right_xz() -> math::Vec3 {
+    let f = d.forward_xz()
+    return math::vec3(-f.z, 0.0, f.x)
+}
+
+pub fn (view d CameraDirector) project(world_pos: math::Vec3, vw: f32, vh: f32) -> ScreenPoint {
+    let cam = d.active_render_camera()
+    return project_point(cam.view_projection(), world_pos, vw, vh)
+}

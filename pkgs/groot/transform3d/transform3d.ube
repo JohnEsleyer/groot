@@ -1,0 +1,164 @@
+package transform3d
+
+import "../math" as math
+
+pub struct Transform3D {
+    pub position:       math::Vec3,
+    pub yaw:            f32,
+    pub pitch:          f32,
+    pub roll:           f32,
+    pub scale:          math::Vec3,
+    // Added to `yaw` when building the render matrix. Use 0.0 for +Z-forward
+    // models (default Macaron/Groot) or math::pi() for -Z-forward models.
+    pub forward_offset: f32
+}
+
+pub fn new(pos: math::Vec3) -> Transform3D {
+    return Transform3D{
+        position:       move pos,
+        yaw:            0.0,
+        pitch:          0.0,
+        roll:           0.0,
+        scale:          math::vec3(1.0, 1.0, 1.0),
+        forward_offset: 0.0
+    }
+}
+
+pub fn at(x: f32, y: f32, z: f32) -> Transform3D {
+    return new(math::vec3(x, y, z))
+}
+
+pub fn from_yaw(pos: math::Vec3, yaw: f32, uniform_scale: f32) -> Transform3D {
+    return Transform3D{
+        position:       move pos,
+        yaw:            yaw,
+        pitch:          0.0,
+        roll:           0.0,
+        scale:          math::vec3(uniform_scale, uniform_scale, uniform_scale),
+        forward_offset: 0.0
+    }
+}
+
+pub fn yaw_from_dir(dx: f32, dz: f32) -> f32 {
+    return math::atan2(dx, dz)
+}
+
+pub fn dir_from_yaw(yaw: f32) -> math::Vec3 {
+    return math::vec3(math::sin(yaw), 0.0, math::cos(yaw))
+}
+
+pub fn (t Transform3D) forward() -> math::Vec3 {
+    let cp = math::cos(t.pitch)
+    return math::vec3(
+        math::sin(t.yaw) * cp,
+        -math::sin(t.pitch),
+        math::cos(t.yaw) * cp
+    ).normalized()
+}
+
+pub fn (t Transform3D) forward_xz() -> math::Vec3 {
+    return math::vec3(math::sin(t.yaw), 0.0, math::cos(t.yaw))
+}
+
+pub fn (t Transform3D) right_xz() -> math::Vec3 {
+    return math::vec3(math::cos(t.yaw), 0.0, -math::sin(t.yaw))
+}
+
+pub fn (t Transform3D) rotation_quat() -> math::Quat {
+    let qy = math::quat_from_axis_angle(math::vec3(0.0, 1.0, 0.0), t.yaw + t.forward_offset)
+    if t.pitch == 0.0 && t.roll == 0.0 {
+        return qy
+    }
+    let qx = math::quat_from_axis_angle(math::vec3(1.0, 0.0, 0.0), t.pitch)
+    let qz = math::quat_from_axis_angle(math::vec3(0.0, 0.0, 1.0), t.roll)
+    return math::quat_mul(qy, math::quat_mul(qx, qz))
+}
+
+pub fn (t Transform3D) to_mat4() -> math::Mat4 {
+    return math::mat4_from_trs(t.position, t.rotation_quat(), t.scale)
+}
+
+pub fn (mut t Transform3D) translate(dx: f32, dy: f32, dz: f32) {
+    t.position.x += dx
+    t.position.y += dy
+    t.position.z += dz
+}
+
+pub fn (mut t Transform3D) set_uniform_scale(s: f32) {
+    t.scale = math::vec3(s, s, s)
+}
+
+pub fn (mut t Transform3D) face_yaw(target_yaw: f32, turn_rate: f32, dt: f32) {
+    if turn_rate <= 0.0 {
+        t.yaw = math::wrap_angle(target_yaw)
+    } else {
+        t.yaw = math::lerp_angle(t.yaw, target_yaw, math::exp_alpha(turn_rate, dt))
+    }
+}
+
+pub fn (mut t Transform3D) face_dir_xz(dx: f32, dz: f32, turn_rate: f32, dt: f32) {
+    if dx * dx + dz * dz < 0.000001 {
+        return
+    }
+    t.face_yaw(math::atan2(dx, dz), turn_rate, dt)
+}
+
+pub fn (mut t Transform3D) look_at_xz(target: math::Vec3, turn_rate: f32, dt: f32) {
+    t.face_dir_xz(target.x - t.position.x, target.z - t.position.z, turn_rate, dt)
+}
+
+// Moves along normalized (dx, dz) while smoothly rotating to face the direction.
+pub fn (mut t Transform3D) move_in_dir_xz(dx: f32, dz: f32, speed: f32, turn_rate: f32, dt: f32) {
+    let len = math::sqrt(dx * dx + dz * dz)
+    if len < 0.0001 {
+        return
+    }
+    let nx = dx / len
+    let nz = dz / len
+    t.position.x += nx * speed * dt
+    t.position.z += nz * speed * dt
+    t.face_yaw(math::atan2(nx, nz), turn_rate, dt)
+}
+
+// Turn-first locomotion toward `target`. Computes direction from `(target - pos)`
+// before stepping and throttles forward motion while facing > ~80 deg away so
+// NPCs never walk backwards. Returns true once within `arrive_dist`.
+pub fn (mut t Transform3D) move_toward_xz(
+    target: math::Vec3,
+    speed: f32,
+    turn_rate: f32,
+    arrive_dist: f32,
+    dt: f32
+) -> bool {
+    let dx = target.x - t.position.x
+    let dz = target.z - t.position.z
+    let dist = math::sqrt(dx * dx + dz * dz)
+    if dist <= arrive_dist || dist < 0.0001 {
+        t.position.x = target.x
+        t.position.z = target.z
+        return true
+    }
+
+    let desired_yaw = math::atan2(dx, dz)
+    t.face_yaw(desired_yaw, turn_rate, dt)
+
+    // Alignment in [-1, 1]; pause forward travel if still facing backwards.
+    let err = math::abs(math::angle_diff(t.yaw, desired_yaw))
+    let align = math::cos(err)
+    if align <= 0.15 {
+        return false
+    }
+
+    let eff_speed = speed * math::clamp(align, 0.35, 1.0)
+    let step = eff_speed * dt
+    if step >= dist {
+        t.position.x = target.x
+        t.position.z = target.z
+        return true
+    }
+
+    let inv = step / dist
+    t.position.x += dx * inv
+    t.position.z += dz * inv
+    return false
+}

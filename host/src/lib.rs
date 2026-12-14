@@ -515,6 +515,12 @@ impl ube::graphics::manifest::Host for HostState {
         self.abi_end(_t);
         result
     }
+    fn is_debug(&mut self) -> bool {
+        let _t = Instant::now();
+        let result = self.recorder.is_some();
+        self.abi_end(_t);
+        result
+    }
 }
 
 impl ube::graphics::text::Host for HostState {
@@ -720,6 +726,11 @@ impl ube::graphics::trace::Host for HostState {
             2 => "ERR",
             _ => "LOG",
         };
+        match level {
+            1 => log::warn!("[trace:{tag}] {msg}"),
+            2 => log::error!("[trace:{tag}] {msg}"),
+            _ => log::info!("[trace:{tag}] {msg}"),
+        }
         let log_line = format!("{}|f:{}|+0us|cat:guest|{}|msg:{}", lvl_str, self.frame_index, tag, msg);
         if let Some(ref telem) = self.telemetry {
             telem.publish_event(log_line.clone());
@@ -744,6 +755,9 @@ impl ube::graphics::trace::Host for HostState {
             if let Some((name, start)) = rec.open_span_stack.pop() {
                 let duration_us = start.elapsed().as_micros() as u32;
                 let frame_idx = self.frame_index;
+                if duration_us > 4000 {
+                    log::warn!("[trace:slow_span] {name} took {:.2} ms", duration_us as f64 / 1000.0);
+                }
                 rec.push_event(frame_idx, 0, "SPAN", "guest", name.clone(), format!("dur_us:{}", duration_us));
                 let span_line = format!("SPAN|f:{}|+0us|cat:guest|{}|dur_us:{}", frame_idx, name, duration_us);
                 if let Some(ref telem) = self.telemetry {
@@ -757,6 +771,7 @@ impl ube::graphics::trace::Host for HostState {
     fn metric_u32(&mut self, name: String, value: u32) {
         let _t = Instant::now();
         let frame_idx = self.frame_index;
+        log::debug!("[metric:{name}] {value}");
         let metric_line = format!("METRIC|f:{}|+0us|cat:guest|{}|val:{}", frame_idx, name, value);
         if let Some(ref telem) = self.telemetry {
             telem.publish_event(metric_line);
@@ -1139,6 +1154,10 @@ fn key_code_to_u32(code: KeyCode) -> u32 {
         KeyCode::Digit7 => 55,
         KeyCode::Digit8 => 56,
         KeyCode::Digit9 => 57,
+        KeyCode::F1 => 112,
+        KeyCode::F2 => 113,
+        KeyCode::F3 => 114,
+        KeyCode::F4 => 115,
         _ => 0,
     }
 }

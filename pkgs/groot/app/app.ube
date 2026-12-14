@@ -5,6 +5,9 @@ import "../input" as input
 import "../time" as time
 import "../color" as color
 import "../platform" as platform
+import "../platform3d" as platform3d
+import "../trace" as trace
+import "../dev" as dev
 
 pub struct EngineConfig {
     pub width:  i32,
@@ -13,50 +16,51 @@ pub struct EngineConfig {
 }
 
 pub struct App {
-    pub config:     EngineConfig,
-    pub batcher:    render::SpriteBatcher,
-    pub camera:     render::Camera2D,
-    pub input:      input::InputManager,
-    pub time:       time::TimeTracker,
-    pub clear:      color::Color,
-    pub is_running: bool
+    pub config:      EngineConfig,
+    pub batcher:     render::SpriteBatcher,
+    pub camera:      render::Camera2D,
+    pub input:       input::InputManager,
+    pub time:        time::TimeTracker,
+    pub dt_smoother: time::DtSmoother,
+    pub dev:         dev::DevOverlay,
+    pub clear:       color::Color,
+    pub is_running:  bool
 }
 
 pub fn app_new(cfg: EngineConfig) -> App {
     let w = cfg.width as f32
     let h = cfg.height as f32
     return App{
-        config:     move cfg,
-        batcher:    render::batcher_new(2048),
-        camera:     render::camera_new(w, h),
-        input:      input::manager_new(),
-        time:       time::time_new(),
-        clear:      color::clear(),
-        is_running: true
+        config:      move cfg,
+        batcher:     render::batcher_new(2048),
+        camera:      render::camera_new(w, h),
+        input:       input::manager_new(),
+        time:        time::time_new(),
+        dt_smoother: time::smoother_new(),
+        dev:         dev::dev_new(),
+        clear:       color::clear(),
+        is_running:  true
     }
 }
 
-// app_new_from_manifest creates an App whose window dimensions, title, and
-// clear colour are read from the groot.toml manifest at runtime via host ABI
-// calls. This is the preferred constructor for standalone Groot projects: the
-// source code stays free of hardcoded window settings.
 pub fn app_new_from_manifest() -> App {
     let w = platform::manifest_width()
     let h = platform::manifest_height()
     let cfg = EngineConfig{
         width:  w,
         height: h,
-        // Empty title lets the host apply GROOT_TITLE from groot.toml.
         title:  ""
     }
     return App{
-        config:     move cfg,
-        batcher:    render::batcher_new(2048),
-        camera:     render::camera_new(w as f32, h as f32),
-        input:      input::manager_new(),
-        time:       time::time_new(),
-        clear:      color::clear(),
-        is_running: true
+        config:      move cfg,
+        batcher:     render::batcher_new(2048),
+        camera:      render::camera_new(w as f32, h as f32),
+        input:       input::manager_new(),
+        time:        time::time_new(),
+        dt_smoother: time::smoother_new(),
+        dev:         dev::dev_new(),
+        clear:       color::clear(),
+        is_running:  true
     }
 }
 
@@ -69,6 +73,17 @@ pub fn (mut app App) begin_frame() {
     app.batcher.clear()
     app.input.begin_frame()
     app.input.update_from_host()
+
+    let host_dt = trace::dt()
+    let dt = app.dt_smoother.update(host_dt)
+    app.time.delta_time = dt
+    app.time.total_time += dt as f64
+    app.time.frame_count += 1
+
+    // Universal engine shortcut handler across all games
+    let mut d = app.dev
+    d.handle_default_toggles(app.input)
+    app.dev = move d
 }
 
 pub fn (mut app App) tick(now_nanos: i64) {
@@ -79,10 +94,6 @@ pub fn (mut app App) draw_rect(x: f32, y: f32, w: f32, h: f32, c: color::Color) 
     app.batcher.draw_rect(x, y, w, h, c)
 }
 
-pub fn (mut app App) draw_rect_xywh(x: f32, y: f32, w: f32, h: f32) {
-    app.batcher.draw_rect_rgba(x, y, w, h, 1.0, 1.0, 1.0, 1.0)
-}
-
 pub fn (mut app App) draw_text_px(view text: string, x: f32, y: f32, size_px: f32, view c: color::Color) {
     app.batcher.draw_text_px(text, x, y, size_px, c)
 }
@@ -91,9 +102,30 @@ pub fn (view app App) measure_text(view text: string, size_px: f32) -> f32 {
     return render::measure_text_px(text, size_px)
 }
 
+pub fn (view app App) draw_engine_hud(vw: f32, vh: f32) {
+    let fps = (app.dt_smoother.fps + 0.5) as i32
+    dev::draw_fps_top_right(fps, app.time.delta_time * 1000.0, vw)
+    app.dev.draw_dev_shortcuts(vw, vh)
+}
+
 pub fn (mut app App) present() {
+    let vw = app.config.width as f32
+    let vh = app.config.height as f32
+    let fps = (app.dt_smoother.fps + 0.5) as i32
+    dev::draw_fps_top_right(fps, app.time.delta_time * 1000.0, vw)
+    app.dev.draw_dev_shortcuts(vw, vh)
     platform::submit(app.batcher.vertices)
     platform::present(app.clear.r as f64, app.clear.g as f64, app.clear.b as f64)
+}
+
+pub fn (mut app App) present3d(clear_r: f64, clear_g: f64, clear_b: f64) {
+    let vw = app.config.width as f32
+    let vh = app.config.height as f32
+    let fps = (app.dt_smoother.fps + 0.5) as i32
+    dev::draw_fps_top_right(fps, app.time.delta_time * 1000.0, vw)
+    app.dev.draw_dev_shortcuts(vw, vh)
+    platform::submit(app.batcher.vertices)
+    platform3d::present(clear_r, clear_g, clear_b)
 }
 
 pub fn (mut app App) stop() {
@@ -102,12 +134,4 @@ pub fn (mut app App) stop() {
 
 pub fn (view app App) set_title(view title: string) {
     platform::set_window_title(title)
-}
-
-pub fn (view app App) set_icon(view path: string) -> bool {
-    return platform::set_window_icon(path)
-}
-
-pub fn (view app App) set_icon_rgba(width: i32, height: i32, view rgba: []u8) {
-    platform::set_window_icon_rgba(width, height, rgba)
 }

@@ -99,6 +99,11 @@ pub fn key_2() -> i32 { return 50 }
 pub fn key_3() -> i32 { return 51 }
 pub fn key_4() -> i32 { return 52 }
 pub fn key_5() -> i32 { return 53 }
+pub fn key_tab() -> i32 { return 9 }
+pub fn key_f1() -> i32 { return 112 }
+pub fn key_f2() -> i32 { return 113 }
+pub fn key_f3() -> i32 { return 114 }
+pub fn key_f4() -> i32 { return 115 }
 
 // Alias and manager struct for higher-level loops
 pub struct InputManager {

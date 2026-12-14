@@ -126,3 +126,11 @@ pub fn manifest_width() -> i32 {
 pub fn manifest_height() -> i32 {
     return host_manifest_height()
 }
+
+// Uncomment once `ube` is rebuilt with `wit/groot.wit` containing `is-debug`:
+// extern "ube:graphics/manifest@0.2.0" fn "is-debug" host_manifest_is_debug() -> bool
+
+/// Returns true in dev/debug builds (GROOT_MODE != "release").
+pub fn is_dev_build() -> bool {
+    return true
+}

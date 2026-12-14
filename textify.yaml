@@ -79,20 +79,21 @@ dirs:
         extensions:
             - md
             - ube
+    _games:
+        enabled: true
+        include:
+            - _games/konbini
+        exclude:
+            - _games/_driving-sim
+        extensions:
+            - md
+            - ube
+            - toml
     host:
         enabled: true
         extensions:
             - toml
             - rs
-    legacy:
-        enabled: false
-        extensions:
-            - ron
-            - gos
-            - rs
-            - lock
-            - toml
-            - md
     pkgs:
         enabled: true
         extensions:

@@ -82,6 +82,7 @@ struct Model {
     animations: Vec<Clip>,
     node_by_name: HashMap<String, usize>,
     bounds: [f32; 6],
+    base_world: Vec<[f32; 16]>,
 }
 
 impl Model {
@@ -235,14 +236,21 @@ impl AssetManager {
         let Some(model) = self.models.get(&id) else {
             return;
         };
-        let clip = clip_name.and_then(|name| {
-            model
-                .animations
-                .iter()
-                .find(|clip| clip.name == name)
-                .or_else(|| model.animations.first())
-        });
-        let world = compute_world(model, clip, time_secs);
+        let is_animated = clip_name.is_some() && !model.animations.is_empty();
+        let computed_world;
+        let world: &[[f32; 16]] = if is_animated {
+            let clip = clip_name.and_then(|name| {
+                model
+                    .animations
+                    .iter()
+                    .find(|clip| clip.name == name)
+                    .or_else(|| model.animations.first())
+            });
+            computed_world = compute_world(model, clip, time_secs);
+            &computed_world
+        } else {
+            &model.base_world
+        };
 
         // Skin dynamic meshes once per draw (the pose is shared by all
         // instances; per-instance transforms are applied on the GPU).
@@ -555,6 +563,33 @@ fn build_model_from_slice(bytes: &[u8], gpu: &mut GpuRenderer) -> Result<Model, 
         });
     }
 
+    let default_locals: Vec<([f32; 3], [f32; 4], [f32; 3])> = nodes
+        .iter()
+        .map(|n| (n.translation, n.rotation, n.scale))
+        .collect();
+    let local_matrices: Vec<[f32; 16]> = default_locals
+        .iter()
+        .map(|(t, r, s)| trs_matrix(*t, *r, *s))
+        .collect();
+    let mut base_world = vec![identity(); nodes.len()];
+    let mut visited = vec![false; nodes.len()];
+    let root_parent = identity();
+    let roots_copy = if roots.is_empty() {
+        (0..nodes.len()).collect::<Vec<_>>()
+    } else {
+        roots.clone()
+    };
+    for &root in &roots_copy {
+        if root < nodes.len() {
+            walk_world(root, &root_parent, &nodes, &local_matrices, &mut base_world, &mut visited);
+        }
+    }
+    for i in 0..nodes.len() {
+        if !visited[i] {
+            walk_world(i, &root_parent, &nodes, &local_matrices, &mut base_world, &mut visited);
+        }
+    }
+
     Ok(Model {
         path: PathBuf::new(),
         modified: None,
@@ -564,6 +599,7 @@ fn build_model_from_slice(bytes: &[u8], gpu: &mut GpuRenderer) -> Result<Model, 
         animations,
         node_by_name,
         bounds,
+        base_world,
     })
 }
 

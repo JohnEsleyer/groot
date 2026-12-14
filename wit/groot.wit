@@ -88,6 +88,7 @@ interface manifest {
     manifest-width:  func() -> u32;
     manifest-height: func() -> u32;
     manifest-title:  func() -> string;
+    is-debug:        func() -> bool;
 }
 
 interface storage {

@@ -1,0 +1,150 @@
+package anim3d
+
+import "../math" as math
+import "../color" as color
+import "../platform3d" as platform3d
+import "../transform3d" as transform3d
+
+pub struct AnimState {
+    pub clip_id:  i32,
+    pub time:     f32,
+    pub duration: f32,
+    pub speed:    f32,
+    pub looping:  bool,
+    pub finished: bool
+}
+
+pub fn state_new(clip_id: i32, duration: f32, looping: bool) -> AnimState {
+    return AnimState{
+        clip_id:  clip_id,
+        time:     0.0,
+        duration: if duration > 0.001 { duration } else { 1.0 },
+        speed:    1.0,
+        looping:  looping,
+        finished: false
+    }
+}
+
+fn wrap_time(mut t: f32, dur: f32) -> f32 {
+    if dur <= 0.001 { return 0.0 }
+    let cycles = (t / dur) as i32
+    t -= (cycles as f32) * dur
+    if t < 0.0 { t += dur }
+    return t
+}
+
+// Switch clip only when `clip_id` changes; preserves time otherwise.
+pub fn (mut a AnimState) play(clip_id: i32, duration: f32, looping: bool) {
+    let dur = if duration > 0.001 { duration } else { 1.0 }
+    a.duration = dur
+    a.looping = looping
+    if a.clip_id != clip_id {
+        a.clip_id = clip_id
+        a.time = 0.0
+        a.finished = false
+    }
+}
+
+// Always restart the clip from t = 0.
+pub fn (mut a AnimState) play_restart(clip_id: i32, duration: f32, looping: bool) {
+    a.clip_id = clip_id
+    a.duration = if duration > 0.001 { duration } else { 1.0 }
+    a.looping = looping
+    a.time = 0.0
+    a.finished = false
+}
+
+pub fn (mut a AnimState) set_speed(speed: f32) {
+    a.speed = speed
+}
+
+pub fn (mut a AnimState) update(dt: f32) {
+    let mut next_t = a.time + dt * a.speed
+    if a.looping {
+        a.time = wrap_time(next_t, a.duration)
+        a.finished = false
+    } else {
+        if next_t >= a.duration {
+            a.time = a.duration
+            a.finished = true
+        } else if next_t < 0.0 {
+            a.time = 0.0
+        } else {
+            a.time = next_t
+        }
+    }
+}
+
+pub fn (a AnimState) normalized_time() -> f32 {
+    if a.duration <= 0.001 { return 0.0 }
+    return math::clamp(a.time / a.duration, 0.0, 1.0)
+}
+
+pub fn draw(
+    view model: platform3d::Model3D,
+    view clip_name: string,
+    view anim: AnimState,
+    view t: transform3d::Transform3D
+) {
+    let m = platform3d::Model3D{ id: model.id }
+    if !m.is_valid() { return }
+    let world = t.to_mat4()
+    m.draw_animated(clip_name, anim.time, world)
+}
+
+pub fn draw_tinted(
+    view model: platform3d::Model3D,
+    view clip_name: string,
+    view anim: AnimState,
+    view t: transform3d::Transform3D,
+    view tint: color::Color
+) {
+    let m = platform3d::Model3D{ id: model.id }
+    if !m.is_valid() { return }
+    let world = t.to_mat4()
+    m.draw_animated_tinted(clip_name, anim.time, world, tint)
+}
+
+pub fn socket_world_matrix(
+    view model: platform3d::Model3D,
+    view node_name: string,
+    view clip_name: string,
+    view anim: AnimState,
+    view t: transform3d::Transform3D,
+    local_offset: math::Mat4
+) -> math::Mat4 {
+    let m = platform3d::Model3D{ id: model.id }
+    if !m.is_valid() { return t.to_mat4() }
+    let sock = m.node_matrix(node_name, clip_name, anim.time)
+    return math::mat4_mul(t.to_mat4(), math::mat4_mul(sock, local_offset))
+}
+
+pub fn attach_mesh_to_socket(
+    view model: platform3d::Model3D,
+    view node_name: string,
+    view clip_name: string,
+    view anim: AnimState,
+    view t: transform3d::Transform3D,
+    local_offset: math::Mat4,
+    mesh_id: i32,
+    view tint: color::Color
+) {
+    let world = socket_world_matrix(model, node_name, clip_name, anim, t, local_offset)
+    let c = color::rgba(tint.r, tint.g, tint.b, tint.a)
+    platform3d::draw_instances_tinted(mesh_id, []math::Mat4{ move world }, []color::Color{ move c })
+}
+
+pub fn attach_model_to_socket(
+    view model: platform3d::Model3D,
+    view node_name: string,
+    view clip_name: string,
+    view anim: AnimState,
+    view t: transform3d::Transform3D,
+    local_offset: math::Mat4,
+    view prop_model: platform3d::Model3D
+) {
+    let pm = platform3d::Model3D{ id: prop_model.id }
+    if !pm.is_valid() { return }
+    let world = socket_world_matrix(model, node_name, clip_name, anim, t, local_offset)
+    pm.draw_instances([]math::Mat4{ move world })
+}

@@ -1,0 +1,219 @@
+package physics3d
+
+import "../math" as math
+
+pub struct Collider3D {
+    pub id:         i32,
+    pub min:        math::Vec3,
+    pub max:        math::Vec3,
+    pub is_trigger: bool,
+    pub enabled:    bool,
+    pub tag:        i32
+}
+
+pub struct RayHit3D {
+    pub hit:         bool,
+    pub distance:    f32,
+    pub point:       math::Vec3,
+    pub collider_id: i32
+}
+
+pub struct CollisionWorld3D {
+    pub colliders:        []Collider3D,
+    pub next_id:          i32,
+    pub has_world_bounds: bool,
+    pub world_min:        math::Vec3,
+    pub world_max:        math::Vec3
+}
+
+pub fn world_new() -> CollisionWorld3D {
+    return CollisionWorld3D{
+        colliders:        []Collider3D{},
+        next_id:          1,
+        has_world_bounds: false,
+        world_min:        math::vec3_zero(),
+        world_max:        math::vec3_zero()
+    }
+}
+
+pub fn (mut w CollisionWorld3D) set_bounds(min_p: math::Vec3, max_p: math::Vec3) {
+    w.has_world_bounds = true
+    w.world_min = move min_p
+    w.world_max = move max_p
+}
+
+pub fn (mut w CollisionWorld3D) add_box(
+    min_x: f32, min_y: f32, min_z: f32,
+    max_x: f32, max_y: f32, max_z: f32,
+    tag: i32
+) -> i32 {
+    let id = w.next_id
+    w.next_id += 1
+    w.colliders.push(Collider3D{
+        id:         id,
+        min:        math::vec3(min_x, min_y, min_z),
+        max:        math::vec3(max_x, max_y, max_z),
+        is_trigger: false,
+        enabled:    true,
+        tag:        tag
+    })
+    return id
+}
+
+pub fn (mut w CollisionWorld3D) add_box_xz(
+    min_x: f32, max_x: f32, min_z: f32, max_z: f32, height: f32, tag: i32
+) -> i32 {
+    return w.add_box(min_x, 0.0, min_z, max_x, height, max_z, tag)
+}
+
+pub fn (mut w CollisionWorld3D) add_trigger(center: math::Vec3, size: math::Vec3, tag: i32) -> i32 {
+    let id = w.next_id
+    w.next_id += 1
+    let hx = size.x * 0.5
+    let hy = size.y * 0.5
+    let hz = size.z * 0.5
+    w.colliders.push(Collider3D{
+        id:         id,
+        min:        math::vec3(center.x - hx, center.y - hy, center.z - hz),
+        max:        math::vec3(center.x + hx, center.y + hy, center.z + hz),
+        is_trigger: true,
+        enabled:    true,
+        tag:        tag
+    })
+    return id
+}
+
+pub fn (mut w CollisionWorld3D) set_enabled(id: i32, enabled: bool) {
+    let mut i = 0
+    while i < w.colliders.len {
+        if w.colliders[i].id == id {
+            let mut c = w.colliders[i]
+            c.enabled = enabled
+            w.colliders[i] = move c
+            return
+        }
+        i += 1
+    }
+}
+
+fn copy_collider(view c: Collider3D) -> Collider3D {
+    return Collider3D{
+        id:         c.id,
+        min:        math::vec3(c.min.x, c.min.y, c.min.z),
+        max:        math::vec3(c.max.x, c.max.y, c.max.z),
+        is_trigger: c.is_trigger,
+        enabled:    c.enabled,
+        tag:        c.tag
+    }
+}
+
+pub fn (view w CollisionWorld3D) resolve_xz(mut pos: math::Vec3, rad: f32) -> math::Vec3 {
+    if w.has_world_bounds {
+        if pos.x < w.world_min.x + rad { pos.x = w.world_min.x + rad }
+        if pos.x > w.world_max.x - rad { pos.x = w.world_max.x - rad }
+        if pos.z < w.world_min.z + rad { pos.z = w.world_min.z + rad }
+        if pos.z > w.world_max.z - rad { pos.z = w.world_max.z - rad }
+    }
+
+    let mut i = 0
+    while i < w.colliders.len {
+        let c = copy_collider(w.colliders[i])
+        if c.enabled && !c.is_trigger {
+            let ex0 = c.min.x - rad
+            let ex1 = c.max.x + rad
+            let ez0 = c.min.z - rad
+            let ez1 = c.max.z + rad
+            if pos.x > ex0 && pos.x < ex1 && pos.z > ez0 && pos.z < ez1 {
+                let dl = pos.x - ex0
+                let dr = ex1 - pos.x
+                let dn = pos.z - ez0
+                let df = ez1 - pos.z
+                let m = math::min(math::min(dl, dr), math::min(dn, df))
+                if m == dl { pos.x = ex0 }
+                else if m == dr { pos.x = ex1 }
+                else if m == dn { pos.z = ez0 }
+                else { pos.z = ez1 }
+            }
+        }
+        i += 1
+    }
+    return pos
+}
+
+pub fn (view w CollisionWorld3D) is_inside_trigger(id: i32, pos: math::Vec3, rad: f32) -> bool {
+    let mut i = 0
+    while i < w.colliders.len {
+        let c = copy_collider(w.colliders[i])
+        if c.id == id && c.enabled {
+            return pos.x + rad >= c.min.x && pos.x - rad <= c.max.x &&
+                   pos.z + rad >= c.min.z && pos.z - rad <= c.max.z
+        }
+        i += 1
+    }
+    return false
+}
+
+pub fn (view w CollisionWorld3D) raycast(origin: math::Vec3, dir: math::Vec3, max_dist: f32) -> RayHit3D {
+    let mut best_t = max_dist
+    let mut best_id = 0
+    let mut i = 0
+    while i < w.colliders.len {
+        let c = copy_collider(w.colliders[i])
+        if c.enabled && !c.is_trigger {
+            let mut tmin: f32 = 0.0
+            let mut tmax: f32 = best_t
+
+            // X slab
+            if math::abs(dir.x) < 0.00001 {
+                if origin.x < c.min.x || origin.x > c.max.x { i += 1 continue }
+            } else {
+                let inv = 1.0 / dir.x
+                let mut t1 = (c.min.x - origin.x) * inv
+                let mut t2 = (c.max.x - origin.x) * inv
+                if t1 > t2 { let tmp = t1 t1 = t2 t2 = tmp }
+                if t1 > tmin { tmin = t1 }
+                if t2 < tmax { tmax = t2 }
+                if tmin > tmax { i += 1 continue }
+            }
+            // Y slab
+            if math::abs(dir.y) < 0.00001 {
+                if origin.y < c.min.y || origin.y > c.max.y { i += 1 continue }
+            } else {
+                let inv = 1.0 / dir.y
+                let mut t1 = (c.min.y - origin.y) * inv
+                let mut t2 = (c.max.y - origin.y) * inv
+                if t1 > t2 { let tmp = t1 t1 = t2 t2 = tmp }
+                if t1 > tmin { tmin = t1 }
+                if t2 < tmax { tmax = t2 }
+                if tmin > tmax { i += 1 continue }
+            }
+            // Z slab
+            if math::abs(dir.z) < 0.00001 {
+                if origin.z < c.min.z || origin.z > c.max.z { i += 1 continue }
+            } else {
+                let inv = 1.0 / dir.z
+                let mut t1 = (c.min.z - origin.z) * inv
+                let mut t2 = (c.max.z - origin.z) * inv
+                if t1 > t2 { let tmp = t1 t1 = t2 t2 = tmp }
+                if t1 > tmin { tmin = t1 }
+                if t2 < tmax { tmax = t2 }
+                if tmin > tmax { i += 1 continue }
+            }
+
+            if tmin >= 0.0 && tmin < best_t {
+                best_t = tmin
+                best_id = c.id
+            }
+        }
+        i += 1
+    }
+    if best_id == 0 {
+        return RayHit3D{ hit: false, distance: 0.0, point: math::vec3_zero(), collider_id: 0 }
+    }
+    return RayHit3D{
+        hit:         true,
+        distance:    best_t,
+        point:       origin.add(dir.scale(best_t)),
+        collider_id: best_id
+    }
+}

@@ -591,3 +591,73 @@ pub fn (f Frustum) intersects_aabb(box: AABB3D) -> bool {
     }
     return true
 }
+
+pub fn pi() -> f32 { return 3.14159265 }
+pub fn two_pi() -> f32 { return 6.28318530 }
+pub fn half_pi() -> f32 { return 1.57079633 }
+
+pub fn deg_to_rad(deg: f32) -> f32 { return deg * 0.0174532925 }
+pub fn rad_to_deg(rad: f32) -> f32 { return rad * 57.2957795 }
+
+fn atan_poly(z: f32) -> f32 {
+    let z2 = z * z
+    return z * (0.9998660 - z2 * (0.3302995 - z2 * (0.1801410 - z2 * 0.0851330)))
+}
+
+pub fn atan2(y: f32, x: f32) -> f32 {
+    let p = 3.14159265
+    let hp = 1.57079633
+    if x == 0.0 && y == 0.0 { return 0.0 }
+    let ax = abs(x)
+    let ay = abs(y)
+    let mut a = if ax >= ay { atan_poly(ay / ax) } else { hp - atan_poly(ax / ay) }
+    if x < 0.0 { a = p - a }
+    if y < 0.0 { a = -a }
+    return a
+}
+
+pub fn wrap_angle(a: f32) -> f32 {
+    let p = 3.14159265
+    let tp = 6.28318530
+    let turns = (a / tp) as i32
+    let mut out = a - (turns as f32) * tp
+    if out > p { out -= tp }
+    if out < -p { out += tp }
+    return out
+}
+
+pub fn angle_diff(from: f32, to: f32) -> f32 {
+    return wrap_angle(to - from)
+}
+
+pub fn lerp_angle(cur: f32, target: f32, t: f32) -> f32 {
+    return wrap_angle(cur + angle_diff(cur, target) * t)
+}
+
+// Frame-rate independent exponential smoothing factor: 1 - e^(-rate * dt)
+pub fn exp_alpha(rate: f32, dt: f32) -> f32 {
+    let x = clamp(rate * dt, 0.0, 1.0)
+    return 1.0 - 1.0 / (1.0 + x + 0.5 * x * x)
+}
+
+pub fn vec3_lerp(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    return Vec3{
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        z: a.z + (b.z - a.z) * t
+    }
+}
+
+pub fn vec3_dist_xz(a: Vec3, b: Vec3) -> f32 {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    return sqrt_f32(dx * dx + dz * dz)
+}
+
+pub fn vec3_dir_xz(from: Vec3, to: Vec3) -> Vec3 {
+    let dx = to.x - from.x
+    let dz = to.z - from.z
+    let d = sqrt_f32(dx * dx + dz * dz)
+    if d < 0.0001 { return vec3_zero() }
+    return Vec3{ x: dx / d, y: 0.0, z: dz / d }
+}

@@ -1,0 +1,244 @@
+package dev
+
+import "../math" as math
+import "../color" as color
+import "../input" as input
+import "../render" as render
+import "../platform" as platform
+import "../platform3d" as platform3d
+import "../physics3d" as physics3d
+import "../camera3d" as camera3d
+import "../transform3d" as transform3d
+
+pub struct DevOverlay {
+    pub is_dev:          bool,
+    pub show_colliders:  bool,
+    pub show_labels:     bool,
+    pub show_directions: bool,
+    pub show_perf:       bool
+}
+
+pub fn dev_new() -> DevOverlay {
+    let enabled = platform::is_dev_build()
+    return DevOverlay{
+        is_dev:          enabled,
+        show_colliders:  enabled,
+        show_labels:     enabled,
+        show_directions: false,
+        show_perf:       enabled
+    }
+}
+
+pub fn dev_new_with(enabled: bool) -> DevOverlay {
+    return DevOverlay{
+        is_dev:          enabled,
+        show_colliders:  enabled,
+        show_labels:     enabled,
+        show_directions: false,
+        show_perf:       enabled
+    }
+}
+
+pub fn (mut d DevOverlay) handle_default_toggles(view inp: input::InputManager) {
+    if !d.is_dev { return }
+    if inp.is_key_pressed(input::key_b()) || inp.is_key_pressed(input::key_f2()) {
+        d.show_colliders = !d.show_colliders
+    }
+    if inp.is_key_pressed(input::key_l()) || inp.is_key_pressed(input::key_f3()) {
+        d.show_labels = !d.show_labels
+    }
+    if inp.is_key_pressed(input::key_v()) || inp.is_key_pressed(input::key_f4()) {
+        d.show_directions = !d.show_directions
+    }
+    if inp.is_key_pressed(input::key_p()) || inp.is_key_pressed(input::key_f1()) {
+        d.show_perf = !d.show_perf
+    }
+}
+
+fn push_wireframe_box(
+    mut mats: []math::Mat4,
+    mut tints: []color::Color,
+    min_x: f32, min_y: f32, min_z: f32,
+    max_x: f32, max_y: f32, max_z: f32,
+    th: f32,
+    r: f32, g: f32, b: f32, a: f32
+) {
+    let sx = max_x - min_x
+    let sy = max_y - min_y
+    let sz = max_z - min_z
+    let cx = (min_x + max_x) * 0.5
+    let cy = (min_y + max_y) * 0.5
+    let cz = (min_z + max_z) * 0.5
+    let col = color::rgba(r, g, b, a)
+
+    // 4 edges along X
+    mats.push(math::mat4_translate_scale(math::vec3(cx, min_y, min_z), math::vec3(sx, th, th)))
+    mats.push(math::mat4_translate_scale(math::vec3(cx, max_y, min_z), math::vec3(sx, th, th)))
+    mats.push(math::mat4_translate_scale(math::vec3(cx, min_y, max_z), math::vec3(sx, th, th)))
+    mats.push(math::mat4_translate_scale(math::vec3(cx, max_y, max_z), math::vec3(sx, th, th)))
+
+    // 4 edges along Y
+    mats.push(math::mat4_translate_scale(math::vec3(min_x, cy, min_z), math::vec3(th, sy, th)))
+    mats.push(math::mat4_translate_scale(math::vec3(max_x, cy, min_z), math::vec3(th, sy, th)))
+    mats.push(math::mat4_translate_scale(math::vec3(min_x, cy, max_z), math::vec3(th, sy, th)))
+    mats.push(math::mat4_translate_scale(math::vec3(max_x, cy, max_z), math::vec3(th, sy, th)))
+
+    // 4 edges along Z
+    mats.push(math::mat4_translate_scale(math::vec3(min_x, min_y, cz), math::vec3(th, th, sz)))
+    mats.push(math::mat4_translate_scale(math::vec3(max_x, min_y, cz), math::vec3(th, th, sz)))
+    mats.push(math::mat4_translate_scale(math::vec3(min_x, max_y, cz), math::vec3(th, th, sz)))
+    mats.push(math::mat4_translate_scale(math::vec3(max_x, max_y, cz), math::vec3(th, th, sz)))
+
+    let mut k = 0
+    while k < 12 {
+        tints.push(color::rgba(col.r, col.g, col.b, col.a))
+        k += 1
+    }
+}
+
+pub fn (view d DevOverlay) push_collision_world(
+    view world: physics3d::CollisionWorld3D,
+    mut mats: []math::Mat4,
+    mut tints: []color::Color
+) {
+    if !d.is_dev || !d.show_colliders { return }
+    let mut i = 0
+    while i < world.colliders.len {
+        let c = world.colliders[i]
+        if c.enabled {
+            if c.is_trigger {
+                push_wireframe_box(mats, tints, c.min.x, c.min.y, c.min.z, c.max.x, c.max.y, c.max.z, 0.035, 1.0, 0.85, 0.15, 0.95)
+            } else {
+                push_wireframe_box(mats, tints, c.min.x, c.min.y, c.min.z, c.max.x, c.max.y, c.max.z, 0.030, 0.15, 0.95, 0.45, 0.90)
+            }
+        }
+        i += 1
+    }
+}
+
+pub fn (view d DevOverlay) push_entity_box(
+    mut mats: []math::Mat4,
+    mut tints: []color::Color,
+    center: math::Vec3,
+    size: math::Vec3,
+    view col: color::Color
+) {
+    if !d.is_dev || !d.show_colliders { return }
+    let hx = size.x * 0.5
+    let hy = size.y * 0.5
+    let hz = size.z * 0.5
+    push_wireframe_box(
+        mats, tints,
+        center.x - hx, center.y - hy, center.z - hz,
+        center.x + hx, center.y + hy, center.z + hz,
+        0.028, col.r, col.g, col.b, col.a
+    )
+}
+
+pub fn (view d DevOverlay) push_direction_gizmo(
+    mut mats: []math::Mat4,
+    mut tints: []color::Color,
+    view t: transform3d::Transform3D,
+    length: f32,
+    view col: color::Color
+) {
+    if !d.is_dev || !d.show_directions { return }
+    let fwd = t.forward_xz()
+    let mid = math::vec3(
+        t.position.x + fwd.x * (length * 0.5),
+        t.position.y + 0.85,
+        t.position.z + fwd.z * (length * 0.5)
+    )
+    let tip = math::vec3(
+        t.position.x + fwd.x * length,
+        t.position.y + 0.85,
+        t.position.z + fwd.z * length
+    )
+    let q = math::quat_from_axis_angle(math::vec3(0.0, 1.0, 0.0), t.yaw)
+    mats.push(math::mat4_from_trs(mid, q, math::vec3(0.06, 0.06, length)))
+    mats.push(math::mat4_from_trs(tip, q, math::vec3(0.16, 0.14, 0.16)))
+    tints.push(color::rgba(col.r, col.g, col.b, col.a))
+    tints.push(color::rgba(1.0, 1.0, 0.2, 1.0))
+}
+
+pub fn flush_wireframes(cube_mesh: i32, view mats: []math::Mat4, view tints: []color::Color) {
+    if mats.len == 0 { return }
+    platform3d::set_material(0, 0.95, 0.0, false)
+    platform3d::draw_instances_tinted(cube_mesh, mats, tints)
+}
+
+pub fn (view d DevOverlay) draw_xyz_label_vp(
+    view vp: math::Mat4,
+    view name: string,
+    pos: math::Vec3,
+    y_offset: f32,
+    vw: f32,
+    vh: f32,
+    view col: color::Color
+) {
+    if !d.is_dev || !d.show_labels { return }
+    // Anchored close to object top
+    let world_anchor = math::vec3(pos.x, pos.y + y_offset, pos.z)
+    let sp = camera3d::project_point(vp, world_anchor, vw, vh)
+    if !sp.visible { return }
+    if sp.x < -80.0 || sp.x > vw + 80.0 || sp.y < -40.0 || sp.y > vh + 40.0 { return }
+
+    let ax = if pos.x < 0.0 { -pos.x } else { pos.x }
+    let tx = (ax * 10.0 + 0.5) as i32
+    let wx = tx / 10
+    let fx = tx % 10
+
+    let ay = if pos.y < 0.0 { -pos.y } else { pos.y }
+    let ty = (ay * 10.0 + 0.5) as i32
+    let wy = ty / 10
+    let fy = ty % 10
+
+    let az = if pos.z < 0.0 { -pos.z } else { pos.z }
+    let tz = (az * 10.0 + 0.5) as i32
+    let wz = tz / 10
+    let fz = tz % 10
+
+    let sx_sign = if pos.x < 0.0 && tx > 0 { "-" } else { "" }
+    let sy_sign = if pos.y < 0.0 && ty > 0 { "-" } else { "" }
+    let sz_sign = if pos.z < 0.0 && tz > 0 { "-" } else { "" }
+
+    let txt = f"{name} ({sx_sign}{wx}.{fx}, {sy_sign}{wy}.{fy}, {sz_sign}{wz}.{fz})"
+    let tw = render::measure_text_px(txt, 11.0)
+    let px = sp.x - tw * 0.5
+    // Very snug screen offset (2px above projected point)
+    let py = sp.y - 2.0
+
+    render::draw_text_px(txt, px + 1.0, py + 1.0, 11.0, color::rgba(0.0, 0.0, 0.0, 0.90))
+    render::draw_text_px(txt, px, py, 11.0, col)
+}
+
+pub fn draw_fps_top_right(fps: i32, dt_ms: f32, vw: f32) {
+    let tenths = (dt_ms * 10.0 + 0.5) as i32
+    let ms_w = tenths / 10
+    let ms_f = tenths % 10
+    let txt = f"FPS: {fps} ({ms_w}.{ms_f} ms)"
+    let w = render::measure_text_px(txt, 15.0)
+    let x = vw - w - 16.0
+    let mut col = color::rgba(1.0, 0.30, 0.30, 1.0)
+    if fps >= 55 {
+        col = color::rgba(0.35, 1.0, 0.55, 1.0)
+    } else if fps >= 30 {
+        col = color::rgba(1.0, 0.85, 0.25, 1.0)
+    }
+    render::draw_text_px(txt, x + 1.0, 17.0, 15.0, color::rgba(0.0, 0.0, 0.0, 0.88))
+    render::draw_text_px(txt, x, 16.0, 15.0, col)
+}
+
+pub fn (view d DevOverlay) draw_dev_shortcuts(vw: f32, vh: f32) {
+    if !d.is_dev { return }
+    let b_str = if d.show_colliders { "ON" } else { "OFF" }
+    let l_str = if d.show_labels { "ON" } else { "OFF" }
+    let d_str = if d.show_directions { "ON" } else { "OFF" }
+    let p_str = if d.show_perf { "ON" } else { "OFF" }
+    let banner = f"[DEV] [B/F2] Boxes:{b_str} | [L/F3] Coords:{l_str} | [V/F4] Dir:{d_str} | [P/F1] Trace:{p_str}"
+    let w = render::measure_text_px(banner, 12.0)
+    let x = vw - w - 16.0
+    let y = vh - 24.0
+    render::draw_text_px(banner, x + 1.0, y + 1.0, 12.0, color::rgba(0.0, 0.0, 0.0, 0.88))
+    render::draw_text_px(banner, x, y, 12.0, color::rgba(0.45, 1.0, 0.65, 1.0))
+}

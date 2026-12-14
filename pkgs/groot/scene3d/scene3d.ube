@@ -1,0 +1,74 @@
+package scene3d
+
+import "../math" as math
+import "../color" as color
+import "../dev" as dev
+import "../transform3d" as transform3d
+import "../platform3d" as platform3d
+
+pub struct SignalEvent {
+    pub name: string,
+    pub src_id: i32,
+    pub arg_i: i32,
+    pub arg_f: f32
+}
+
+pub struct SignalBus {
+    pub queue: []SignalEvent
+}
+
+pub fn bus_new() -> SignalBus {
+    return SignalBus{ queue: []SignalEvent{} }
+}
+
+pub fn (mut b SignalBus) emit(name: string, src_id: i32, arg_i: i32, arg_f: f32) {
+    b.queue.push(SignalEvent{ name: name, src_id: src_id, arg_i: arg_i, arg_f: arg_f })
+}
+
+pub fn (mut b SignalBus) clear() {
+    b.queue.clear()
+}
+
+pub struct SceneNode {
+    pub id:         i32,
+    pub name:       string,
+    pub tf:         transform3d::Transform3D,
+    pub bounds_min: math::Vec3,
+    pub bounds_max: math::Vec3,
+    pub visible:    bool,
+    pub model_id:   i32,
+    pub tag:        i32
+}
+
+pub fn node_new(id: i32, name: string, pos: math::Vec3) -> SceneNode {
+    return SceneNode{
+        id:         id,
+        name:       name,
+        tf:         transform3d::new(pos),
+        bounds_min: math::vec3(-0.35, 0.0, -0.35),
+        bounds_max: math::vec3(0.35, 1.7, 0.35),
+        visible:    true,
+        model_id:   0,
+        tag:        0
+    }
+}
+
+pub fn (node SceneNode) world_top() -> math::Vec3 {
+    return math::vec3(
+        node.tf.position.x,
+        node.tf.position.y + node.bounds_max.y + 0.10,
+        node.tf.position.z
+    )
+}
+
+pub fn (view node SceneNode) draw_coordinate_label(
+    view vp: math::Mat4,
+    view dbg: dev::DevOverlay,
+    vw: f32,
+    vh: f32,
+    view col: color::Color
+) {
+    if !dbg.is_dev || !dbg.show_labels || !node.visible { return }
+    let top = node.world_top()
+    dbg.draw_xyz_label_vp(vp, node.name, top, 0.0, vw, vh, col)
+}
