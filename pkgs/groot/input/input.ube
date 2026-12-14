@@ -4,6 +4,7 @@ extern "ube:graphics/input@0.2.0" fn "is-key-down" host_input_is_key_down(code: 
 extern "ube:graphics/input@0.2.0" fn "is-mouse-down" host_input_is_mouse_down(button: i32) -> bool
 extern "ube:graphics/input@0.2.0" fn "mouse-x" host_input_mouse_x() -> f32
 extern "ube:graphics/input@0.2.0" fn "mouse-y" host_input_mouse_y() -> f32
+extern "ube:graphics/input@0.2.0" fn "get-input-snapshot" host_input_snapshot() -> []u8
 
 pub struct InputState {
     pub key_down_states: [256]bool,
@@ -171,17 +172,29 @@ pub fn (mut m InputManager) update_watched_from_host(view codes: []i32) {
 }
 
 pub fn (mut m InputManager) update_from_host() {
-    let mut i = 0
-    while i < 256 {
-        let is_down = host_input_is_key_down(i)
-        m.state.on_key_event(i, is_down)
-        i += 1
-    }
-    let mut btn = 0
-    while btn < 4 {
-        let is_m_down = host_input_is_mouse_down(btn)
-        m.state.on_mouse_event(btn, is_m_down)
-        btn += 1
+    // One ABI call replaces 256 per-key queries. Layout:
+    // [0..32]  4x u64 little-endian key bitmask for codes 0..255
+    // [32]     mouse-button bitmask
+    let snap = host_input_snapshot()
+    if snap.len >= 33 {
+        let mut byte_idx = 0
+        while byte_idx < 32 {
+            let b = snap[byte_idx] as i32
+            let mut bit = 0
+            while bit < 8 {
+                let code = byte_idx * 8 + bit
+                let is_down = ((b >> bit) & 1) != 0
+                m.state.on_key_event(code, is_down)
+                bit += 1
+            }
+            byte_idx += 1
+        }
+        let mouse_mask = snap[32] as i32
+        let mut btn = 0
+        while btn < 4 {
+            m.state.on_mouse_event(btn, ((mouse_mask >> btn) & 1) != 0)
+            btn += 1
+        }
     }
     m.state.on_mouse_move(host_input_mouse_x(), host_input_mouse_y())
 }

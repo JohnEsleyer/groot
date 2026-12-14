@@ -46,7 +46,8 @@ pub fn app_new_from_manifest() -> App {
     let cfg = EngineConfig{
         width:  w,
         height: h,
-        title:  "Groot Game"
+        // Empty title lets the host apply GROOT_TITLE from groot.toml.
+        title:  ""
     }
     return App{
         config:     move cfg,
@@ -97,4 +98,16 @@ pub fn (mut app App) present() {
 
 pub fn (mut app App) stop() {
     app.is_running = false
+}
+
+pub fn (view app App) set_title(view title: string) {
+    platform::set_window_title(title)
+}
+
+pub fn (view app App) set_icon(view path: string) -> bool {
+    return platform::set_window_icon(path)
+}
+
+pub fn (view app App) set_icon_rgba(width: i32, height: i32, view rgba: []u8) {
+    platform::set_window_icon_rgba(width, height, rgba)
 }

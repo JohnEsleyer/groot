@@ -39,7 +39,7 @@ export fn tick(dt: f32) -> bool {
         platform3d::draw_instances(cube_mesh, instances)
         let fps = if dt > 0.0 { (1.0 / dt) as i32 } else { 0 }
         let mut hud = render::batcher_new(64)
-        hud.draw_text("FPS: ${fps}  OBJECTS: ${instances.len}  STREAMING: ACTIVE (INSTANCES)", 16.0, 16.0, 1.5, color::white())
+        hud.draw_text(f"FPS: {fps}  OBJECTS: {instances.len}  STREAMING: ACTIVE (INSTANCES)", 16.0, 16.0, 1.5, color::white())
         platform::submit(hud.vertices)
         platform3d::present(0.06, 0.06, 0.09)
     }

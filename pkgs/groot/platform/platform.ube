@@ -11,6 +11,20 @@ extern "ube:graphics/window@0.2.0" fn "create-window" host_window_create(
     title_ptr: i32,
     title_len: i32
 )
+extern "ube:graphics/window@0.2.0" fn "set-title" host_window_set_title(
+    title_ptr: i32,
+    title_len: i32
+)
+extern "ube:graphics/window@0.2.0" fn "set-icon-rgba" host_window_set_icon_rgba(
+    width: i32,
+    height: i32,
+    rgba_ptr: i32,
+    rgba_len: i32
+)
+extern "ube:graphics/window@0.2.0" fn "set-icon-file" host_window_set_icon_file(
+    path_ptr: i32,
+    path_len: i32
+) -> bool
 
 extern "ube:graphics/gpu@0.2.0" fn "setup" host_gpu_setup(width: i32, height: i32)
 
@@ -49,6 +63,18 @@ pub fn open_window(width: i32, height: i32, view title: string) {
 
 pub fn open_window_config(view cfg: WindowConfig) {
     host_window_create(cfg.width, cfg.height, cfg.title.ptr, cfg.title.len)
+}
+
+pub fn set_window_title(view title: string) {
+    host_window_set_title(title.ptr, title.len)
+}
+
+pub fn set_window_icon_rgba(width: i32, height: i32, view rgba: []u8) {
+    host_window_set_icon_rgba(width, height, rgba.ptr, rgba.len)
+}
+
+pub fn set_window_icon(view path: string) -> bool {
+    return host_window_set_icon_file(path.ptr, path.len)
 }
 
 pub fn setup(width: i32, height: i32) {

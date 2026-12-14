@@ -2,6 +2,9 @@ package ube:graphics@0.2.0;
 
 interface window {
     create-window: func(width: u32, height: u32, title: string);
+    set-title: func(title: string);
+    set-icon-rgba: func(width: u32, height: u32, rgba: list<u8>);
+    set-icon-file: func(path: string) -> bool;
 }
 
 interface gpu {
@@ -84,6 +87,7 @@ interface trace {
 interface manifest {
     manifest-width:  func() -> u32;
     manifest-height: func() -> u32;
+    manifest-title:  func() -> string;
 }
 
 interface storage {

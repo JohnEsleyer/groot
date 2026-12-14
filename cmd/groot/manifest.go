@@ -22,6 +22,7 @@ type GrootManifest struct {
 	Width     int
 	Height    int
 	Resizable bool
+	Icon      string
 
 	// [render]
 	FPS        int
@@ -147,6 +148,8 @@ func parseManifest(src string) (*GrootManifest, error) {
 			m.Height, _ = strconv.Atoi(rawVal)
 		case "window.resizable":
 			m.Resizable = rawVal == "true"
+		case "window.icon":
+			m.Icon = unquote(rawVal)
 		// [render]
 		case "render.fps":
 			m.FPS, _ = strconv.Atoi(rawVal)

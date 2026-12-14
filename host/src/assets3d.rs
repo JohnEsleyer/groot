@@ -263,9 +263,13 @@ impl AssetManager {
             return;
         }
 
-        for i in 0..count {
-            let (instance, tint) = read_instance(instance_data, stride, i);
-            for sub in &model.submeshes {
+        // Pack all instances for each submesh into one contiguous buffer so
+        // hardware instancing works for .glb models too.
+        let mut packed = Vec::with_capacity(count * 20);
+        for sub in &model.submeshes {
+            packed.clear();
+            for i in 0..count {
+                let (instance, tint) = read_instance(instance_data, stride, i);
                 let transform = if sub.dynamic {
                     instance
                 } else {
@@ -282,12 +286,11 @@ impl AssetManager {
                 if instance_tint[3] <= 0.0 {
                     instance_tint[3] = 1.0;
                 }
-                let mut data = Vec::with_capacity(20);
-                data.extend_from_slice(&transform);
-                data.extend_from_slice(&instance_tint);
-                gpu.set_material_3d(sub.texture, sub.roughness, sub.metallic, sub.double_sided);
-                gpu.draw_instances_3d(sub.mesh_id, &data);
+                packed.extend_from_slice(&transform);
+                packed.extend_from_slice(&instance_tint);
             }
+            gpu.set_material_3d(sub.texture, sub.roughness, sub.metallic, sub.double_sided);
+            gpu.draw_instances_3d(sub.mesh_id, &packed);
         }
     }
 

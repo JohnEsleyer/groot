@@ -71,7 +71,7 @@ fn main() {
             platform3d::draw_instances(cube_mesh, instances)
 
             let mut hud = render::batcher_new(64)
-            hud.draw_text("FPS: 60  OBJECTS: ${instances.len}  STREAMING: ACTIVE (INSTANCES)", 16.0, 16.0, 1.5, color::white())
+            hud.draw_text(f"FPS: 60  OBJECTS: {instances.len}  STREAMING: ACTIVE (INSTANCES)", 16.0, 16.0, 1.5, color::white())
             platform::submit(hud.vertices)
 
             platform3d::present(0.05, 0.05, 0.08)

@@ -60,6 +60,8 @@ struct HostState {
     manifest_width:  u32,
     manifest_height: u32,
     manifest_title:  String,
+    manifest_icon:   Option<String>,
+    asset_root:      std::path::PathBuf,
 }
 
 struct SendEventLoop(Mutex<Option<EventLoop<()>>>);
@@ -321,6 +323,34 @@ impl HostState {
         self.last_guest_end = Some(Instant::now());
     }
 
+    /// Resolve a manifest/runtime icon path safely inside the project or asset
+    /// root. Absolute paths and parent traversals are rejected.
+    fn resolve_icon_path(&self, raw: &str) -> Option<std::path::PathBuf> {
+        use std::path::{Component, Path};
+        if raw.is_empty() || raw.contains('\0') {
+            return None;
+        }
+        let p = Path::new(raw);
+        if p.is_absolute() {
+            return None;
+        }
+        let mut rel = std::path::PathBuf::new();
+        for c in p.components() {
+            match c {
+                Component::Normal(part) => rel.push(part),
+                _ => return None,
+            }
+        }
+        let in_assets = self.asset_root.join(&rel);
+        if in_assets.is_file() {
+            return Some(in_assets);
+        }
+        if rel.is_file() {
+            return Some(rel);
+        }
+        None
+    }
+
     /// Count one ABI call and record its elapsed time (call after the work is done).
     #[inline(always)]
     fn abi_end(&mut self, t: Instant) {
@@ -342,7 +372,12 @@ impl WasiView for HostState {
 impl ube::graphics::window::Host for HostState {
     fn create_window(&mut self, width: u32, height: u32, title: String) {
         let _t = Instant::now();
-        log::info!("creating window {}x{} '{}'", width, height, title);
+        let effective_title = if title.is_empty() {
+            self.manifest_title.clone()
+        } else {
+            title
+        };
+        log::info!("creating window {}x{} '{}'", width, height, effective_title);
 
         let has_el = {
             let guard = self.event_loop.0.lock().unwrap();
@@ -354,17 +389,46 @@ impl ube::graphics::window::Host for HostState {
             return;
         }
 
+        let initial_icon = self
+            .manifest_icon
+            .as_deref()
+            .and_then(|p| self.resolve_icon_path(p))
+            .and_then(|full| WindowManager::load_icon_from_path(&full));
+
         // Re-lock to get the event loop ref for window creation.
         {
             let el_guard = self.event_loop.0.lock().unwrap();
             let el = el_guard.as_ref().unwrap();
-            self.window_mgr.create_window(el, width, height, &title, true);
+            self.window_mgr
+                .create_window(el, width, height, &effective_title, true, initial_icon);
         }
         let vsync = self.vsync;
         if let Some(win) = self.window_mgr.window() {
             self.gpu.init_surface(win, width, height, vsync);
         }
         self.abi_end(_t);
+    }
+
+    fn set_title(&mut self, title: String) {
+        let _t = Instant::now();
+        self.window_mgr.set_title(&title);
+        self.abi_end(_t);
+    }
+
+    fn set_icon_rgba(&mut self, width: u32, height: u32, rgba: Vec<u8>) {
+        let _t = Instant::now();
+        self.window_mgr.set_icon_rgba(width, height, &rgba);
+        self.abi_end(_t);
+    }
+
+    fn set_icon_file(&mut self, path: String) -> bool {
+        let _t = Instant::now();
+        let ok = self
+            .resolve_icon_path(&path)
+            .map(|full| self.window_mgr.set_icon_from_path(&full))
+            .unwrap_or(false);
+        self.abi_end(_t);
+        ok
     }
 }
 
@@ -442,6 +506,12 @@ impl ube::graphics::manifest::Host for HostState {
     fn manifest_height(&mut self) -> u32 {
         let _t = Instant::now();
         let result = self.manifest_height;
+        self.abi_end(_t);
+        result
+    }
+    fn manifest_title(&mut self) -> String {
+        let _t = Instant::now();
+        let result = self.manifest_title.clone();
         self.abi_end(_t);
         result
     }
@@ -804,6 +874,10 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|v| v.parse::<u32>().ok()).unwrap_or(720);
     let manifest_title  = env::var("GROOT_TITLE")
         .unwrap_or_else(|_| "Groot Game".into());
+    let manifest_icon = env::var("GROOT_ICON")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let asset_root = asset_dir.clone();
 
     let mut store = Store::new(
         &engine,
@@ -832,6 +906,8 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             manifest_width,
             manifest_height,
             manifest_title,
+            manifest_icon,
+            asset_root,
         },
     );
 

@@ -175,6 +175,9 @@ func launchHost(m *GrootManifest, wasmPath string, fps int, mode string) error {
 		fmt.Sprintf("GROOT_WIDTH=%d", m.Width),
 		fmt.Sprintf("GROOT_HEIGHT=%d", m.Height),
 	)
+	if m.Icon != "" {
+		env = append(env, fmt.Sprintf("GROOT_ICON=%s", m.Icon))
+	}
 	if mode == "debug" {
 		env = append(env, "RUST_LOG=info")
 	}

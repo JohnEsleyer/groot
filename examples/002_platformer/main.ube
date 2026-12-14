@@ -102,7 +102,7 @@ fn main() {
         batch.draw_rect_struct(math::rect(obstacle_x, obstacle_y, 60.0, 60.0), color::red())
         batch.draw_rect_rgba(player.x, player.y, 24.0, 40.0, 0.2, 0.5, 1.0, 1.0)
         let fps = (1.0 / dt) as i32
-        batch.draw_text("FPS: ${fps}  OBJECTS: 3  STREAMING: ACTIVE (SUBMIT)", 16.0, 16.0, 1.5, color::white())
+        batch.draw_text(f"FPS: {fps}  OBJECTS: 3  STREAMING: ACTIVE (SUBMIT)", 16.0, 16.0, 1.5, color::white())
 
         platform::submit(batch.vertices)
         platform::present(0.08, 0.08, 0.12)

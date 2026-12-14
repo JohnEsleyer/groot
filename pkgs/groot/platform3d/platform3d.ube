@@ -96,7 +96,10 @@ pub fn poll_hot_reload() -> bool {
 }
 
 pub fn draw_instances(mesh_id: i32, view transforms: []math::Mat4) {
+    if transforms.len == 0 { return }
     let mut inst_floats = []f32{}
+    inst_floats.resize(transforms.len * 20)
+    inst_floats.clear()
     let mut t_idx = 0
     while t_idx < transforms.len {
         let mut m_idx = 0
@@ -122,7 +125,10 @@ fn color_floats(view c: color::Color) -> [4]f32 {
 }
 
 pub fn draw_instances_tinted(mesh_id: i32, view transforms: []math::Mat4, view tints: []color::Color) {
+    if transforms.len == 0 { return }
     let mut inst_floats = []f32{}
+    inst_floats.resize(transforms.len * 20)
+    inst_floats.clear()
     let mut t_idx = 0
     while t_idx < transforms.len {
         let mut m_idx = 0
@@ -218,6 +224,66 @@ pub fn load_plane_mesh(size: f32) -> i32 {
     }
     let mut indices = []u32{
         0, 1, 2,  0, 2, 3
+    }
+    return upload_mesh(vertices, indices)
+}
+
+// Procedural UV sphere with smooth normals. Vertices are eight floats
+// (position, normal, uv) and indices are CCW triangles.
+pub fn load_sphere_mesh(segments: i32, rings: i32) -> i32 {
+    let segs = if segments < 4 { 4 } else { segments }
+    let rgs = if rings < 3 { 3 } else { rings }
+    let pi: f32 = 3.14159265
+    let two_pi: f32 = 6.28318530
+    let radius: f32 = 0.5
+
+    let mut vertices = []f32{}
+    let mut r = 0
+    while r <= rgs {
+        let v = (r as f32) / (rgs as f32)
+        let phi = v * pi
+        let sp = math::sin(phi)
+        let cp = math::cos(phi)
+
+        let mut s = 0
+        while s <= segs {
+            let u = (s as f32) / (segs as f32)
+            let theta = u * two_pi
+            let nx = sp * math::cos(theta)
+            let ny = cp
+            let nz = sp * math::sin(theta)
+            vertices.push(nx * radius)
+            vertices.push(ny * radius)
+            vertices.push(nz * radius)
+            vertices.push(nx)
+            vertices.push(ny)
+            vertices.push(nz)
+            vertices.push(u)
+            vertices.push(v)
+            s += 1
+        }
+        r += 1
+    }
+
+    let stride = segs + 1
+    let mut indices = []u32{}
+    r = 0
+    while r < rgs {
+        let mut s = 0
+        while s < segs {
+            let a = (r * stride + s) as u32
+            let b = ((r + 1) * stride + s) as u32
+            let c = ((r + 1) * stride + s + 1) as u32
+            let d = (r * stride + s + 1) as u32
+            indices.push(a)
+            indices.push(d)
+            indices.push(b)
+            indices.push(b)
+            indices.push(d)
+            indices.push(c)
+            s += 1
+        }
+        r += 1
     }
     return upload_mesh(vertices, indices)
 }

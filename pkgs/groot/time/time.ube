@@ -38,3 +38,54 @@ pub fn (t TimeTracker) fps() -> f32 {
     }
     return 1.0 / t.delta_time
 }
+
+// DtSmoother suppresses single-frame VSync jitter with an exponential moving
+// average while still exposing a live FPS estimate for HUDs.
+pub struct DtSmoother {
+    pub smooth_dt: f32,
+    pub fps:       f32
+}
+
+pub fn smoother_new() -> DtSmoother {
+    return DtSmoother{ smooth_dt: 0.016666, fps: 60.0 }
+}
+
+pub fn (mut s DtSmoother) update(raw_dt: f32) -> f32 {
+    let mut clamped = raw_dt
+    if clamped < 0.001 { clamped = 0.001 }
+    if clamped > 0.05  { clamped = 0.05 }
+    s.smooth_dt = s.smooth_dt * 0.85 + clamped * 0.15
+    if s.smooth_dt > 0.0001 {
+        s.fps = 1.0 / s.smooth_dt
+    }
+    return s.smooth_dt
+}
+
+// Fixed-timestep accumulator for deterministic physics independent of render
+// frame pacing.
+pub struct FixedTimestep {
+    pub step:        f32,
+    pub accumulator: f32
+}
+
+pub fn fixed_step_new(hz: f32) -> FixedTimestep {
+    return FixedTimestep{
+        step: if hz > 1.0 { 1.0 / hz } else { 0.016666 },
+        accumulator: 0.0
+    }
+}
+
+pub fn (mut f FixedTimestep) accumulate(dt: f32) {
+    let mut clamped = dt
+    if clamped > 0.05 { clamped = 0.05 }
+    if clamped < 0.0 { clamped = 0.0 }
+    f.accumulator += clamped
+}
+
+pub fn (mut f FixedTimestep) consume_step() -> bool {
+    if f.accumulator >= f.step {
+        f.accumulator -= f.step
+        return true
+    }
+    return false
+}

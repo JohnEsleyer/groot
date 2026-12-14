@@ -84,7 +84,7 @@ fn main() {
             }
 
             let fps = (1.0 / dt) as i32
-            batch.draw_text("FPS: ${fps}  OBJECTS: ${bunnies.len}  STREAMING: ACTIVE (SUBMIT)", 16.0, 16.0, 1.5, color::white())
+            batch.draw_text(f"FPS: {fps}  OBJECTS: {bunnies.len}  STREAMING: ACTIVE (SUBMIT)", 16.0, 16.0, 1.5, color::white())
 
             // Submit vertices and present swapchain directly
             platform::submit(batch.vertices)

@@ -246,18 +246,28 @@ pub fn (v Vec3) cross(other: Vec3) -> Vec3 {
 pub fn sin(x: f32) -> f32 {
     let pi: f32 = 3.141592653589793
     let two_pi: f32 = 6.283185307179586
-    let mut rad = x
-    while rad > pi {
+    let half_pi: f32 = 1.5707963267948966
+
+    // O(1) range reduction to [-pi, pi].
+    let turns = (x / two_pi) as i32
+    let mut rad = x - (turns as f32) * two_pi
+    if rad > pi {
         rad -= two_pi
     }
-    while rad < -pi {
+    if rad < -pi {
         rad += two_pi
     }
+
+    // Fold [-pi, pi] -> [-pi/2, pi/2] so there is no seam at +/-pi.
+    if rad > half_pi {
+        rad = pi - rad
+    } else if rad < -half_pi {
+        rad = -pi - rad
+    }
+
+    // 9th-degree Horner polynomial (max error < 3e-6 on the folded range).
     let x2 = rad * rad
-    let x3 = rad * x2
-    let x5 = x3 * x2
-    let x7 = x5 * x2
-    return rad - (x3 / 6.0) + (x5 / 120.0) - (x7 / 5040.0)
+    return rad * (1.0 + x2 * (-0.16666667 + x2 * (0.008333334 + x2 * (-0.0001984127 + x2 * 0.000002755732))))
 }
 
 pub fn cos(x: f32) -> f32 {
@@ -395,6 +405,18 @@ pub fn mat4_scale(sx: f32, sy: f32, sz: f32) -> Mat4 {
             0.0, sy,  0.0, 0.0,
             0.0, 0.0, sz,  0.0,
             0.0, 0.0, 0.0, 1.0
+        }
+    }
+}
+
+// Direct Translation * Scale matrix (avoids two temporary Mat4s + mat4_mul).
+pub fn mat4_translate_scale(pos: Vec3, scl: Vec3) -> Mat4 {
+    return Mat4{
+        m: [16]f32{
+            scl.x, 0.0,   0.0,   0.0,
+            0.0,   scl.y, 0.0,   0.0,
+            0.0,   0.0,   scl.z, 0.0,
+            pos.x, pos.y, pos.z, 1.0
         }
     }
 }

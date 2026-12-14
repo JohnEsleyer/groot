@@ -287,7 +287,7 @@ impl GpuRenderer {
             present_mode,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: 1,
         };
         surface.configure(&device, &config);
 
@@ -1266,6 +1266,28 @@ impl GpuRenderer {
             return;
         };
 
+        // Coalesce with the previous batch when mesh + material state match and
+        // the instance staging range is contiguous.
+        let can_merge = self.pending_draws_3d.last().is_some_and(|prev| {
+            let prev_mat_idx = (prev.material_offset / MATERIAL_ALIGN as u32) as usize;
+            let prev_mat = &self.material_staging_3d[prev_mat_idx];
+            prev.mesh_id == mesh_id
+                && prev.texture_id == self.current_texture_id_3d
+                && prev.double_sided == self.current_double_sided_3d
+                && (prev_mat.roughness - self.current_roughness_3d).abs() < 1e-6
+                && (prev_mat.metallic - self.current_metallic_3d).abs() < 1e-6
+                && prev.byte_offset
+                    + (prev.instance_count as u64 * FLOATS_PER_INSTANCE3D as u64 * 4)
+                    == start_offset
+        });
+
+        if can_merge {
+            if let Some(last) = self.pending_draws_3d.last_mut() {
+                last.instance_count += instance_count;
+                return;
+            }
+        }
+
         let material_index = self.material_staging_3d.len() as u32;
         self.material_staging_3d.push(Material3DUniform {
             roughness: self.current_roughness_3d,
@@ -1297,6 +1319,17 @@ impl GpuRenderer {
             .unwrap_or(0.0)
     }
 
+    /// Drop all queued work for a frame that will not be presented. Without
+    /// this, a failed `get_current_texture()` leaks batches into the next frame.
+    fn discard_pending_frame(&mut self) {
+        if let Some(tr) = self.text_renderer.as_mut() {
+            tr.clear();
+        }
+        self.pending_draws_3d.clear();
+        self.instance_data_staging.clear();
+        self.material_staging_3d.clear();
+    }
+
     pub fn draw_batch_all(
         &mut self,
         vertex_count_2d: u32,
@@ -1305,14 +1338,9 @@ impl GpuRenderer {
         b: f64,
         a: f64,
     ) {
-        let (Some(surface), Some(device), Some(queue), Some(msaa_view)) = (
-            self.surface.as_ref(),
-            self.device.as_ref(),
-            self.queue.as_ref(),
-            self.msaa_view.as_ref(),
-        ) else {
+        if self.surface.is_none() || self.device.is_none() || self.queue.is_none() {
             return;
-        };
+        }
 
         // Reset per-frame counters (preserve reallocs/mesh_uploads accumulated before draw_batch_all)
         self.frame_stats.upload_us = 0;
@@ -1320,26 +1348,44 @@ impl GpuRenderer {
         self.frame_stats.present_wait_us = 0;
 
         let t_pres_start = Instant::now();
-        let output = match surface.get_current_texture() {
-            Ok(tex) => tex,
-            Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
-                self.frame_stats.surface_reconfigs += 1;
-                let size = if let (Some(device), Some(config)) = (self.device.as_ref(), self.config.as_ref()) {
-                    surface.configure(device, config);
-                    Some((config.width, config.height))
-                } else {
-                    None
-                };
-                if let Some((width, height)) = size {
-                    self.create_msaa_framebuffer(width, height);
-                    self.create_depth_texture(width, height);
-                }
+        let mut needs_framebuffer_rebuild = None;
+        let output = {
+            let Some(surface) = self.surface.as_ref() else {
                 return;
+            };
+            match surface.get_current_texture() {
+                Ok(tex) => Some(tex),
+                Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
+                    self.frame_stats.surface_reconfigs += 1;
+                    if let (Some(device), Some(config)) =
+                        (self.device.as_ref(), self.config.as_ref())
+                    {
+                        surface.configure(device, config);
+                        needs_framebuffer_rebuild = Some((config.width, config.height));
+                    }
+                    None
+                }
+                Err(wgpu::SurfaceError::Timeout) => None,
+                Err(_) => None,
             }
-            Err(wgpu::SurfaceError::Timeout) => return,
-            Err(_) => return,
+        };
+        if let Some((width, height)) = needs_framebuffer_rebuild {
+            self.create_msaa_framebuffer(width, height);
+            self.create_depth_texture(width, height);
+        }
+        let Some(output) = output else {
+            self.discard_pending_frame();
+            return;
         };
         let view = output.texture.create_view(&TextureViewDescriptor::default());
+
+        let (Some(device), Some(queue), Some(msaa_view)) = (
+            self.device.as_ref(),
+            self.queue.as_ref(),
+            self.msaa_view.as_ref(),
+        ) else {
+            return;
+        };
 
         // Zero-allocation batch instance buffer sync
         let t_up_start = Instant::now();
@@ -1400,9 +1446,14 @@ impl GpuRenderer {
                 }
             }
             if let Some(buf) = self.material_buffer_3d.as_ref() {
+                let align = MATERIAL_ALIGN as usize;
+                let mut packed = vec![0u8; bytes_needed];
                 for (i, mat) in self.material_staging_3d.iter().enumerate() {
-                    queue.write_buffer(buf, i as u64 * MATERIAL_ALIGN, bytemuck::bytes_of(mat));
+                    let start = i * align;
+                    packed[start..start + std::mem::size_of::<Material3DUniform>()]
+                        .copy_from_slice(bytemuck::bytes_of(mat));
                 }
+                queue.write_buffer(buf, 0, &packed);
             }
         }
         self.frame_stats.upload_us = t_up_start.elapsed().as_micros() as u32;
@@ -1475,19 +1526,38 @@ impl GpuRenderer {
                     self.bind_group_3d.as_ref(),
                     self.instance_buffer_3d.as_ref(),
                 ) {
+                    let mut bound_twosided: Option<bool> = None;
+                    let mut bound_texture: Option<u32> = None;
+                    let mut bound_mesh: Option<u32> = None;
+
                     for batch in &self.pending_draws_3d {
                         let Some(mesh) = self.meshes.get(&batch.mesh_id) else {
                             continue;
                         };
-                        let pipeline = if batch.double_sided { pipeline_3d_twosided } else { pipeline_3d };
-                        pass.set_pipeline(pipeline);
-                        pass.set_bind_group(0, bind_group_3d, &[batch.material_offset]);
-                        if let Some(texture) = self.textures.get(&batch.texture_id) {
-                            pass.set_bind_group(1, &texture.bind_group, &[]);
+                        if bound_twosided != Some(batch.double_sided) {
+                            let pipeline = if batch.double_sided {
+                                pipeline_3d_twosided
+                            } else {
+                                pipeline_3d
+                            };
+                            pass.set_pipeline(pipeline);
+                            bound_twosided = Some(batch.double_sided);
                         }
-                        pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                        // Dynamic material offset changes every batch, so this
+                        // bind remains unconditional.
+                        pass.set_bind_group(0, bind_group_3d, &[batch.material_offset]);
+                        if bound_texture != Some(batch.texture_id) {
+                            if let Some(texture) = self.textures.get(&batch.texture_id) {
+                                pass.set_bind_group(1, &texture.bind_group, &[]);
+                            }
+                            bound_texture = Some(batch.texture_id);
+                        }
+                        if bound_mesh != Some(batch.mesh_id) {
+                            pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                            pass.set_index_buffer(mesh.index_buffer.slice(..), IndexFormat::Uint32);
+                            bound_mesh = Some(batch.mesh_id);
+                        }
                         pass.set_vertex_buffer(1, instance_buf.slice(batch.byte_offset..));
-                        pass.set_index_buffer(mesh.index_buffer.slice(..), IndexFormat::Uint32);
                         pass.draw_indexed(0..mesh.index_count, 0, 0..batch.instance_count);
                         instances_rendered += batch.instance_count;
                         triangles_rendered += batch.instance_count * (mesh.index_count / 3);
