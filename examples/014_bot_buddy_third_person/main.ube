@@ -1,0 +1,403 @@
+package main
+
+// 14 — Bot Buddy Third-Person Demo
+//
+// Loads the animated Macaron Bot Buddy GLB and drives a small third-person
+// character controller: camera-relative WASD movement, sprint, jump, orbit
+// camera, pillar collision, stepped platforms, and a glowing energy cube
+// socketed to the left hand.
+
+import "github.com/JohnEsleyer/groot/app" as app
+import "github.com/JohnEsleyer/groot/math" as math
+import "github.com/JohnEsleyer/groot/render3d" as render3d
+import "github.com/JohnEsleyer/groot/platform3d" as platform3d
+import "github.com/JohnEsleyer/groot/render" as render
+import "github.com/JohnEsleyer/groot/platform" as platform
+import "github.com/JohnEsleyer/groot/color" as color
+import "github.com/JohnEsleyer/groot/input" as input
+import "github.com/JohnEsleyer/groot/trace" as trace
+
+struct Player {
+    pos:        math::Vec3,
+    vy:         f32,
+    yaw:        f32,
+    grounded:   bool,
+    anim_state: i32,
+    anim_time:  f32
+}
+
+struct Obstacle {
+    pos:    math::Vec3,
+    scale:  math::Vec3,
+    tint:   color::Color,
+    height: f32
+}
+
+fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    return v
+}
+
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    return a + (b - a) * t
+}
+
+fn lerp_vec3(a: math::Vec3, b: math::Vec3, t: f32) -> math::Vec3 {
+    return math::vec3(
+        lerp_f32(a.x, b.x, t),
+        lerp_f32(a.y, b.y, t),
+        lerp_f32(a.z, b.z, t)
+    )
+}
+
+fn atan_poly(z: f32) -> f32 {
+    let z2 = z * z
+    return z * (0.999866 + z2 * (-0.3302995 + z2 * (0.180141 + z2 * (-0.085133 + z2 * 0.0208351))))
+}
+
+fn atan2_f32(y: f32, x: f32) -> f32 {
+    let pi: f32 = 3.14159265
+    let half_pi: f32 = 1.57079633
+    let ax = math::abs(x)
+    let ay = math::abs(y)
+    if ax < 0.00001 && ay < 0.00001 {
+        return 0.0
+    }
+    let mut a: f32 = 0.0
+    if ax >= ay {
+        a = atan_poly(ay / ax)
+        if x < 0.0 {
+            a = pi - a
+        }
+    } else {
+        a = atan_poly(ax / ay)
+        if x >= 0.0 {
+            a = half_pi - a
+        } else {
+            a = half_pi + a
+        }
+    }
+    if y < 0.0 {
+        a = -a
+    }
+    return a
+}
+
+fn lerp_angle(cur: f32, target: f32, t: f32) -> f32 {
+    let pi: f32 = 3.14159265
+    let two_pi: f32 = 6.28318530
+    let mut diff = target - cur
+    while diff > pi { diff -= two_pi }
+    while diff < -pi { diff += two_pi }
+    return cur + diff * t
+}
+
+fn draw_bot_clip(view bot: platform3d::Model3D, state: i32, t: f32, view model: math::Mat4) {
+    if state == 3 {
+        bot.draw_animated("Jump", t, model)
+    } else if state == 2 {
+        bot.draw_animated("Run", t, model)
+    } else if state == 1 {
+        bot.draw_animated("Walk", t, model)
+    } else {
+        bot.draw_animated("Idle", t, model)
+    }
+}
+
+fn bot_hand_socket(view bot: platform3d::Model3D, state: i32, t: f32) -> math::Mat4 {
+    if state == 3 {
+        return bot.node_matrix("Hand_L", "Jump", t)
+    } else if state == 2 {
+        return bot.node_matrix("Hand_L", "Run", t)
+    } else if state == 1 {
+        return bot.node_matrix("Hand_L", "Walk", t)
+    }
+    return bot.node_matrix("Hand_L", "Idle", t)
+}
+
+fn main() {
+    let mut game = app::app_new(app::EngineConfig{
+        width: 1280,
+        height: 720,
+        title: "Bot Buddy — Third-Person Demo"
+    })
+    game.start()
+
+    let bot = platform3d::load_model("bot_buddy.glb")
+    if !bot.is_valid() {
+        trace::warn("assets", "Failed to load assets/bot_buddy.glb — run macaron build first")
+    }
+
+    let cube_mesh = platform3d::load_cube_mesh()
+    let plane_mesh = platform3d::load_plane_mesh(60.0)
+
+    // Arena pillars and jumpable stepped platforms.
+    let mut obstacles = []Obstacle{}
+    obstacles.push(Obstacle{ pos: math::vec3( 6.0, 1.5,  6.0), scale: math::vec3(1.6, 3.0, 1.6), tint: color::rgba(0.28, 0.34, 0.44, 1.0), height: 3.0 })
+    obstacles.push(Obstacle{ pos: math::vec3(-6.0, 1.5,  6.0), scale: math::vec3(1.6, 3.0, 1.6), tint: color::rgba(0.28, 0.34, 0.44, 1.0), height: 3.0 })
+    obstacles.push(Obstacle{ pos: math::vec3( 6.0, 1.5, -6.0), scale: math::vec3(1.6, 3.0, 1.6), tint: color::rgba(0.28, 0.34, 0.44, 1.0), height: 3.0 })
+    obstacles.push(Obstacle{ pos: math::vec3(-6.0, 1.5, -6.0), scale: math::vec3(1.6, 3.0, 1.6), tint: color::rgba(0.28, 0.34, 0.44, 1.0), height: 3.0 })
+    obstacles.push(Obstacle{ pos: math::vec3( 0.0, 2.0, 12.0), scale: math::vec3(4.0, 4.0, 1.2), tint: color::rgba(0.20, 0.55, 0.65, 1.0), height: 4.0 })
+    obstacles.push(Obstacle{ pos: math::vec3(11.0, 1.0,  0.0), scale: math::vec3(2.4, 2.0, 2.4), tint: color::rgba(0.65, 0.40, 0.25, 1.0), height: 2.0 })
+    obstacles.push(Obstacle{ pos: math::vec3(-11.0, 1.0, 0.0), scale: math::vec3(2.4, 2.0, 2.4), tint: color::rgba(0.55, 0.30, 0.60, 1.0), height: 2.0 })
+
+    // Three ascending platforms near the spawn point. The lowest is reachable
+    // with a single jump; the higher ones act as longer-term parkour goals.
+    obstacles.push(Obstacle{ pos: math::vec3(3.0, 0.25, 0.0), scale: math::vec3(2.4, 0.5, 2.4), tint: color::rgba(0.24, 0.62, 0.40, 1.0), height: 0.5 })
+    obstacles.push(Obstacle{ pos: math::vec3(6.0, 0.55, 0.0), scale: math::vec3(2.4, 1.1, 2.4), tint: color::rgba(0.30, 0.70, 0.45, 1.0), height: 1.1 })
+    obstacles.push(Obstacle{ pos: math::vec3(9.0, 0.85, 0.0), scale: math::vec3(2.4, 1.7, 2.4), tint: color::rgba(0.38, 0.78, 0.50, 1.0), height: 1.7 })
+
+    let mut player = Player{
+        pos:        math::vec3(0.0, 0.0, 0.0),
+        vy:         0.0,
+        yaw:        0.0,
+        grounded:   true,
+        anim_state: 0,
+        anim_time:  0.0
+    }
+
+    // Start camera behind Bot Buddy (-Z looking toward +Z).
+    let mut cam_yaw: f32 = 3.14159265
+    let mut cam_pitch: f32 = 0.36
+    let mut cam_dist: f32 = 5.5
+    let mut cam_pos = math::vec3(0.0, 2.8, -5.5)
+    let mut cur_fov: f32 = 0.785398
+    let mut total_time: f32 = 0.0
+
+    let aspect: f32 = 1280.0 / 720.0
+    let player_radius: f32 = 0.45
+
+    while game.is_running {
+        let dt = clamp_f32(trace::dt(), 0.001, 0.05)
+        total_time += dt
+
+        game.begin_frame()
+        let _reloaded = platform3d::poll_hot_reload()
+
+        if game.input.is_key_pressed(input::key_escape()) {
+            game.stop()
+        }
+
+        // --- 1. Camera Orbit & Zoom ---
+        let orbit_speed: f32 = 2.1
+        if game.input.is_key_down(input::key_left())  { cam_yaw += orbit_speed * dt }
+        if game.input.is_key_down(input::key_right()) { cam_yaw -= orbit_speed * dt }
+        if game.input.is_key_down(input::key_up())    { cam_pitch += orbit_speed * 0.7 * dt }
+        if game.input.is_key_down(input::key_down())  { cam_pitch -= orbit_speed * 0.7 * dt }
+        cam_pitch = clamp_f32(cam_pitch, 0.12, 1.25)
+
+        if game.input.is_key_down(input::key_q()) { cam_dist -= 5.0 * dt }
+        if game.input.is_key_down(input::key_e()) { cam_dist += 5.0 * dt }
+        cam_dist = clamp_f32(cam_dist, 3.0, 14.0)
+
+        // --- 2. Camera-Relative Movement ---
+        let fwd_x = -math::sin(cam_yaw)
+        let fwd_z = -math::cos(cam_yaw)
+        let right_x = -fwd_z
+        let right_z = fwd_x
+
+        let mut in_fwd: f32 = 0.0
+        let mut in_right: f32 = 0.0
+        if game.input.is_key_down(input::key_w()) { in_fwd += 1.0 }
+        if game.input.is_key_down(input::key_s()) { in_fwd -= 1.0 }
+        if game.input.is_key_down(input::key_d()) { in_right += 1.0 }
+        if game.input.is_key_down(input::key_a()) { in_right -= 1.0 }
+
+        let mut move_x = fwd_x * in_fwd + right_x * in_right
+        let mut move_z = fwd_z * in_fwd + right_z * in_right
+        let move_len = math::sqrt(move_x * move_x + move_z * move_z)
+        let is_moving = move_len > 0.01
+        let is_sprinting = is_moving && game.input.is_key_down(input::key_shift())
+
+        let mut speed: f32 = 0.0
+        if is_sprinting {
+            speed = 7.4
+        } else if is_moving {
+            speed = 3.4
+        }
+
+        if is_moving {
+            move_x = move_x / move_len
+            move_z = move_z / move_len
+            player.pos.x += move_x * speed * dt
+            player.pos.z += move_z * speed * dt
+
+            let target_yaw = atan2_f32(move_x, move_z)
+            player.yaw = lerp_angle(player.yaw, target_yaw, clamp_f32(12.0 * dt, 0.0, 1.0))
+        }
+
+        // --- 3. Jump & Gravity ---
+        if player.grounded && game.input.is_key_pressed(input::key_space()) {
+            player.vy = 7.2
+            player.grounded = false
+            player.anim_state = 3
+            player.anim_time = 0.30 // Start near the launch frame.
+        }
+
+        if !player.grounded {
+            player.vy -= 18.0 * dt
+            player.pos.y += player.vy * dt
+        }
+
+        // Keep within arena bounds.
+        player.pos.x = clamp_f32(player.pos.x, -26.0, 26.0)
+        player.pos.z = clamp_f32(player.pos.z, -26.0, 26.0)
+
+        // --- 4. Obstacle & Platform Collision ---
+        let mut oi = 0
+        let mut support_height: f32 = 0.0
+        while oi < obstacles.len {
+            let obs = obstacles[oi]
+            let hx = obs.scale.x * 0.5 + player_radius
+            let hz = obs.scale.z * 0.5 + player_radius
+            let dx = player.pos.x - obs.pos.x
+            let dz = player.pos.z - obs.pos.z
+            let inside_x = math::abs(dx) < hx
+            let inside_z = math::abs(dz) < hz
+
+            // Land on top when falling and the feet are above the platform top.
+            if inside_x && inside_z && player.vy <= 0.0 {
+                if player.pos.y >= obs.height - 0.04 && player.pos.y <= obs.height + 0.55 {
+                    if obs.height > support_height {
+                        support_height = obs.height
+                    }
+                }
+            }
+
+            // Side collision only while the body is below the obstacle top.
+            if inside_x && inside_z && player.pos.y < obs.height - 0.04 {
+                let ox = hx - math::abs(dx)
+                let oz = hz - math::abs(dz)
+                if ox < oz {
+                    if dx >= 0.0 { player.pos.x += ox } else { player.pos.x -= ox }
+                } else {
+                    if dz >= 0.0 { player.pos.z += oz } else { player.pos.z -= oz }
+                }
+            }
+            oi += 1
+        }
+
+        // Ground / platform support and gravity resolution.
+        if player.pos.y <= support_height {
+            player.pos.y = support_height
+            player.vy = 0.0
+            player.grounded = true
+        } else if player.grounded {
+            // Walking off an edge: begin falling.
+            player.grounded = false
+        }
+
+        // --- 5. Animation State Selection ---
+        let mut desired_state: i32 = 0
+        if !player.grounded {
+            desired_state = 3
+        } else if is_sprinting {
+            desired_state = 2
+        } else if is_moving {
+            desired_state = 1
+        }
+
+        if desired_state != player.anim_state {
+            player.anim_state = desired_state
+            player.anim_time = 0.0
+        } else {
+            if player.anim_state == 3 {
+                // Keep Jump synced to the airborne window, then hold the tuck.
+                player.anim_time = clamp_f32(player.anim_time + dt * 0.9, 0.25, 1.05)
+            } else {
+                player.anim_time += dt
+            }
+        }
+
+        // --- 6. Smooth Chase Camera ---
+        let look_target = math::vec3(player.pos.x, player.pos.y + 1.25, player.pos.z)
+        let boom_h = math::cos(cam_pitch) * cam_dist
+        let desired_eye = math::vec3(
+            look_target.x + math::sin(cam_yaw) * boom_h,
+            look_target.y + math::sin(cam_pitch) * cam_dist,
+            look_target.z + math::cos(cam_yaw) * boom_h
+        )
+        cam_pos = lerp_vec3(cam_pos, desired_eye, clamp_f32(9.0 * dt, 0.0, 1.0))
+
+        let target_fov: f32 = if is_sprinting { 0.92 } else { 0.785398 }
+        cur_fov = lerp_f32(cur_fov, target_fov, clamp_f32(6.0 * dt, 0.0, 1.0))
+
+        // HUD controls (host text overlay renders after 3D). Queued before the
+        // arena because draw_text_px is a mutating App method.
+        game.draw_text_px(
+            "WASD: Move  |  Shift: Run  |  Space: Jump  |  Arrows: Orbit  |  Q/E: Zoom",
+            16.0, 14.0, 16.0, color::rgba(0.88, 0.92, 0.98, 1.0)
+        )
+
+        // --- 7. Render Frame ---
+        arena {
+            let mut cam = render3d::Camera3D{
+                position: math::vec3(cam_pos.x, cam_pos.y, cam_pos.z),
+                target:   math::vec3(look_target.x, look_target.y, look_target.z),
+                up:       math::vec3(0.0, 1.0, 0.0),
+                fov_y:    cur_fov,
+                aspect:   aspect,
+                near:     0.1,
+                far:      1000.0
+            }
+
+            platform3d::set_camera(cam.view_projection(), cam.position)
+            platform3d::set_directional_light(
+                math::vec3(0.4, -1.0, 0.5).normalized(),
+                color::rgba(1.0, 0.97, 0.92, 1.0),
+                1.15
+            )
+            platform3d::set_material(0, 0.70, 0.05, false)
+
+            // Ground plane.
+            let ground_mats = []math::Mat4{ math::mat4_identity() }
+            let ground_tints = []color::Color{ color::rgba(0.18, 0.21, 0.26, 1.0) }
+            platform3d::draw_instances_tinted(plane_mesh, ground_mats, ground_tints)
+
+            // Arena pillars, platforms, and the glowing hand orb.
+            let mut cube_mats = []math::Mat4{}
+            let mut cube_tints = []color::Color{}
+
+            let mut k = 0
+            while k < obstacles.len {
+                cube_mats.push(math::mat4_from_trs(
+                    obstacles[k].pos,
+                    math::quat_identity(),
+                    obstacles[k].scale
+                ))
+                cube_tints.push(obstacles[k].tint)
+                k += 1
+            }
+
+            // Bot Buddy world transform.
+            let bot_rot = math::quat_from_axis_angle(math::vec3(0.0, 1.0, 0.0), player.yaw)
+            let bot_model = math::mat4_from_trs(player.pos, bot_rot, math::vec3(1.0, 1.0, 1.0))
+
+            if bot.is_valid() {
+                draw_bot_clip(bot, player.anim_state, player.anim_time, bot_model)
+
+                // Attach a glowing cyan energy cube to Bot Buddy's Hand_L bone.
+                let hand_local = bot_hand_socket(bot, player.anim_state, player.anim_time)
+                let prop_local = math::mat4_from_trs(
+                    math::vec3(0.0, 0.14, 0.0),
+                    math::quat_from_axis_angle(math::vec3(0.0, 1.0, 0.0), total_time * 3.0),
+                    math::vec3(0.15, 0.15, 0.15)
+                )
+                cube_mats.push(math::mat4_mul(bot_model, math::mat4_mul(hand_local, prop_local)))
+                cube_tints.push(color::rgba(0.25, 0.92, 1.0, 1.0))
+            }
+
+            platform3d::draw_instances_tinted(cube_mesh, cube_mats, cube_tints)
+
+            let mut hud = render::batcher_new(64)
+            hud.draw_text("FPS: 60  OBJECTS: 6  STREAMING: ACTIVE (INSTANCES)", 16.0, 16.0, 1.5, color::white())
+            platform::submit(hud.vertices)
+            platform3d::present(0.09, 0.11, 0.15)
+        }
+    }
+
+    if bot.is_valid() {
+        bot.unload()
+    }
+}
