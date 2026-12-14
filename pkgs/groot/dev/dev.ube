@@ -238,7 +238,7 @@ pub fn (view d DevOverlay) draw_dev_shortcuts(vw: f32, vh: f32) {
     let banner = f"[DEV] [B/F2] Boxes:{b_str} | [L/F3] Coords:{l_str} | [V/F4] Dir:{d_str} | [P/F1] Trace:{p_str}"
     let w = render::measure_text_px(banner, 12.0)
     let x = vw - w - 16.0
-    let y = vh - 24.0
+    let y = vh - 44.0
     render::draw_text_px(banner, x + 1.0, y + 1.0, 12.0, color::rgba(0.0, 0.0, 0.0, 0.88))
     render::draw_text_px(banner, x, y, 12.0, color::rgba(0.45, 1.0, 0.65, 1.0))
 }

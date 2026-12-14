@@ -62,6 +62,8 @@ struct HostState {
     manifest_title:  String,
     manifest_icon:   Option<String>,
     asset_root:      std::path::PathBuf,
+    dump_frame:      Option<u64>,
+    dump_text_items: Vec<String>,
 }
 
 struct SendEventLoop(Mutex<Option<EventLoop<()>>>);
@@ -172,6 +174,19 @@ impl HostState {
     }
 
     fn present_frame(&mut self, r: f64, g: f64, b: f64) {
+        if self.dump_frame == Some(self.frame_index) {
+            println!(
+                "[FRAME_DUMP] frame={} viewport={}x{} text_count={}",
+                self.frame_index,
+                self.manifest_width,
+                self.manifest_height,
+                self.dump_text_items.len()
+            );
+            for item in &self.dump_text_items {
+                println!("  {}", item);
+            }
+            self.dump_text_items.clear();
+        }
         let t_pump_start = Instant::now();
         if !self.in_event_loop {
             let _ = self.pump_window_events();
@@ -536,6 +551,12 @@ impl ube::graphics::text::Host for HostState {
         a: f32,
     ) {
         let _t = Instant::now();
+        if self.dump_frame == Some(self.frame_index) {
+            self.dump_text_items.push(format!(
+                "TEXT x={:.1} y={:.1} size={:.1} \"{}\"",
+                x, y, size_px, text
+            ));
+        }
         self.gpu.queue_text(x, y, size_px, &text, [r, g, b, a]);
         self.abi_end(_t);
     }
@@ -923,6 +944,8 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             manifest_title,
             manifest_icon,
             asset_root,
+            dump_frame: std::env::var("GROOT_DUMP_FRAME").ok().and_then(|v| v.parse::<u64>().ok()),
+            dump_text_items: Vec::new(),
         },
     );
 
